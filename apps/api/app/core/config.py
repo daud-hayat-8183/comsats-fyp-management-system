@@ -96,6 +96,22 @@ class Settings(BaseSettings):
     email_from_address: str = "noreply-dev@comsats-fyp.local"
     email_webhook_secret: SecretStr | None = None
 
+    @field_validator("auth_jwt_private_key")
+    @classmethod
+    def _normalize_jwt_private_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        cleaned = value.get_secret_value().replace("\\n", "\n").strip()
+        return SecretStr(cleaned) if cleaned else None
+
+    @field_validator("auth_jwt_public_key")
+    @classmethod
+    def _normalize_jwt_public_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.replace("\\n", "\n").strip()
+        return cleaned or None
+
     @field_validator("database_pooled_url", "database_direct_url", "test_database_url", "test_database_direct_url")
     @classmethod
     def _validate_psycopg_postgresql_scheme(cls, value: SecretStr | None) -> SecretStr | None:
