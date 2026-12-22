@@ -1,0 +1,86 @@
+# Render Blueprint — $0 Free-Tier Demonstration Architecture
+# COMSATS University Islamabad — BS Business Data Analytics FYP Management System
+#
+# Security & $0 Free-Tier Guarantees:
+# 1. NEVER place DATABASE_DIRECT_URL (fyp_migrator / neondb_owner) in runtime web services.
+#    Run `alembic upgrade head` strictly from a separate trusted migration step.
+# 2. Backend connects ONLY via Neon pooled PgBouncer URI using restricted non-owner `fyp_app` role.
+# 3. Next.js proxies `/api/v1/*` same-origin to FastAPI so HttpOnly, Secure, SameSite=Lax cookies
+#    and double-submit CSRF tokens work cleanly across browsers.
+# 4. Background jobs use durable PostgreSQL `background_jobs` drained via Admin UI (`POST /api/v1/admin/jobs/drain`)
+#    or local CLI (`python -m app.workers.runner --once`) — zero paid worker required.
+# 5. External S3, ClamAV, and SMTP are intentionally skipped for $0 demonstration (honest fail-closed
+#    quarantine and sandbox email outbox remain active without silent security bypasses).
+
+services:
+  - type: web
+    name: comsats-fyp-api
+    runtime: docker
+    plan: free
+    rootDir: apps/api
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: staging
+      - key: LOG_LEVEL
+        value: INFO
+      - key: EXPECTED_DB_BRANCH_MARKER
+        value: staging
+      # Restricted non-owner `fyp_app` Neon pooled URI (postgresql+psycopg://...?sslmode=require)
+      - key: DATABASE_POOLED_URL
+        sync: false
+      - key: AUTH_JWT_PRIVATE_KEY
+        sync: false
+      - key: AUTH_JWT_PUBLIC_KEY
+        sync: false
+      - key: AUTH_JWT_KEY_ID
+        value: render-demo-key-1
+      - key: AUTH_COOKIE_SECRET
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://comsats-fyp-web.onrender.com
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: EMBEDDING_PROVIDER
+        value: gemini
+      - key: EMBEDDING_MODEL_ID
+        value: gemini-embedding-001
+      - key: EMBEDDING_MODEL_VERSION
+        value: "2025-01"
+      - key: EMBEDDING_DIMENSIONS
+        value: "1536"
+      - key: FEATURE_RAG_ENABLED
+        value: "true"
+      - key: STORAGE_PROVIDER
+        value: neon_s3
+      - key: MALWARE_SCAN_MODE
+        value: clamav
+      - key: WORKER_MODE
+        value: cli
+      - key: EMAIL_PROVIDER
+        value: sandbox
+
+  - type: web
+    name: comsats-fyp-web
+    runtime: node
+    plan: free
+    rootDir: apps/web
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start -- -H 0.0.0.0 -p $PORT
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Automatically wired to the live FastAPI Render service hostname for same-origin /api/v1/* proxy
+      - key: API_INTERNAL_ORIGIN
+        fromService:
+          type: web
+          name: comsats-fyp-api
+          property: host
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          type: web
+          name: comsats-fyp-api
+          property: host

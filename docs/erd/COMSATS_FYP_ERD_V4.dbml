@@ -1,0 +1,1543 @@
+Project COMSATS_FYP_V4 {
+  database_type: 'PostgreSQL'
+  Note: 'Logical ERD V4, candidate design. DBML documents constraints; not a deployed migration. No rules requiring clarification are hard-coded.'
+}
+
+// 01 Identity & authorization
+Table users {
+  user_id uuid [pk, not null]
+  full_name varchar(150) [not null]
+  email varchar(255) [not null, unique]
+  mobile varchar(30)
+  account_status varchar(24) [not null]
+  email_verified_at timestamptz
+  created_at timestamptz [not null]
+  Note: 'Central identity record; passwords are owned by the chosen auth framework. Rules: Case-insensitive email uniqueness; inactive accounts deny access; internal institutional email and external invitation rules. Physical authentication/session tables are framework-managed. Source: Req §2, §8; FR-A3, I1'
+}
+
+Table roles {
+  role_id uuid [pk, not null]
+  role_code varchar(40) [not null, unique]
+  role_name varchar(100) [not null]
+  Note: 'Stable application role definitions. Rules: Coordinator, student, supervisor, faculty evaluator, industry partner, authorized industry evaluator; HoD/committee approver and technical admin only where delegated. Source: Req §2; Handbook Miscellaneous'
+}
+
+Table permissions {
+  permission_id uuid [pk, not null]
+  permission_code varchar(80) [not null, unique]
+  description text [not null]
+  Note: 'Named atomic application permissions. Rules: Default deny; permission does not replace record/field scoping. Source: Req §2, §8'
+}
+
+Table user_roles {
+  user_role_id uuid [pk, not null]
+  user_id uuid [not null]
+  role_id uuid [not null]
+  granted_by uuid
+  granted_at timestamptz [not null]
+  revoked_at timestamptz
+  Note: 'Multi-role assignment with provenance and revocation. Rules: At most one active grant per (user_id, role_id); only authorized grantor; audit all changes. Source: Req §2'
+}
+
+Table role_permissions {
+  role_permission_id uuid [pk, not null]
+  role_id uuid [not null]
+  permission_id uuid [not null]
+  indexes {
+    (role_id, permission_id) [unique]
+  }
+  Note: 'Many-to-many permission mapping. Rules: UQ(role_id, permission_id). Privilege changes audited. Source: Req §2, §8'
+}
+
+Table faculty_profiles {
+  faculty_id uuid [pk, not null]
+  user_id uuid [not null, unique]
+  department varchar(120) [not null]
+  employment_type varchar(30) [not null]
+  is_active boolean [not null]
+  verified_by uuid
+  verified_at timestamptz
+  Note: 'Verified faculty eligibility and specialization. Rules: Supervisor must be active verified full-time DMS faculty; approved external experts are not assumed to be supervisors. Source: Handbook Scope; Step 1'
+}
+
+Table industry_organizations {
+  organization_id uuid [pk, not null]
+  company_name varchar(200) [not null]
+  sector varchar(100)
+  contact_email varchar(255)
+  status varchar(24) [not null]
+  Note: 'Organization identity, independent of individual representatives. Rules: Private organization records; authorized representative membership required. Source: FR-I1–I5'
+}
+
+Table industry_representatives {
+  representative_id uuid [pk, not null]
+  user_id uuid [not null]
+  organization_id uuid [not null]
+  designation varchar(100)
+  status varchar(24) [not null]
+  verified_at timestamptz
+  indexes {
+    (user_id, organization_id) [unique]
+  }
+  Note: 'Industry users associated with organizations. Rules: UQ(user_id, organization_id); active verified relation; industrial evaluation needs explicit panel assignment. Source: FR-I1–I5'
+}
+
+// 02 Academic eligibility & registration
+Table batches {
+  batch_id uuid [pk, not null]
+  batch_code varchar(24) [not null, unique]
+  batch_name varchar(100) [not null]
+  scheme_id uuid [not null]
+  policy_id uuid [not null]
+  start_date date [not null]
+  end_date date
+  status varchar(24) [not null]
+  Note: 'Cohort and versioned academic rules; never delete historical cohorts. Rules: Dates ordered; freeze referenced scheme/policy versions; Fall 23 first load. Source: FR-A1; Req §5'
+}
+
+Table academic_policies {
+  policy_id uuid [pk, not null]
+  version varchar(30) [not null, unique]
+  min_earned_credits numeric(6,2)
+  turnitin_limit_pct numeric(5,2) [not null]
+  scope_word_limit integer
+  progress_report_interval_days integer
+  min_group_size smallint [not null]
+  max_group_size smallint [not null]
+  supervisor_capacity smallint [not null]
+  scope_max_attempts smallint [not null]
+  resubmission_days smallint [not null]
+  meeting_logs_min smallint [not null]
+  fyp1_expected_pct numeric(5,2) [not null]
+  fyp1_recommended_iterations smallint [not null]
+  job_fair_expected_pct numeric(5,2) [not null]
+  job_fair_penalty_cap_pct numeric(5,2) [not null]
+  status varchar(24) [not null]
+  approved_by uuid
+  approved_at timestamptz
+  Note: 'Versioned confirmed and unresolved academic parameters. Rules: Seed documented group min/max 2/4, supervisor 4, scope attempts 2, resubmit 10 days, meeting min 2, progress 45%, iterations 2, job fair 80%, cap 35%, Turnitin 17%; scope about 500 words configurable. Minimum credits unresolved; do not auto-approve until configured. Activate immutable versions. Source: FR-L3/L4; Handbook Scope, Misc, Responsibilities, pre-job fair'
+}
+
+Table students {
+  student_id uuid [pk, not null]
+  user_id uuid [not null, unique]
+  registration_no varchar(40) [not null, unique]
+  batch_id uuid [not null]
+  specialization varchar(100)
+  status varchar(24) [not null]
+  Note: 'Student identity distinct from user credentials; registration number is permanent. Rules: Do not store manually computed credit hours as authoritative; missing contact details flagged in import. Source: FR-A3, L1–L4'
+}
+
+Table courses {
+  course_id uuid [pk, not null]
+  course_code varchar(30) [not null, unique]
+  course_title varchar(200) [not null]
+  default_credit_hours numeric(5,2) [not null]
+  Note: 'Catalog of unique program course codes. Rules: Positive credits; attempt credit hours preserve historic values. Source: FR-L2/L3'
+}
+
+Table policy_prerequisites {
+  prerequisite_id uuid [pk, not null]
+  policy_id uuid [not null]
+  course_id uuid [not null]
+  indexes {
+    (policy_id, course_id) [unique]
+  }
+  Note: 'Course prerequisites required by a policy version. Rules: UQ(policy_id, course_id); coordinator configures approved prerequisites. Source: FR-L4'
+}
+
+Table academic_result_uploads {
+  upload_id uuid [pk, not null]
+  student_id uuid [not null]
+  file_id uuid [not null]
+  submitted_at timestamptz [not null]
+  verification_status varchar(24) [not null]
+  verified_by uuid
+  verified_at timestamptz
+  verification_note text
+  Note: 'Original transcript or result card, verification and evidence. Rules: Restricted to student and authorized coordinator; approved uploads are immutable records. Source: FR-L2'
+}
+
+Table student_course_results {
+  course_result_id uuid [pk, not null]
+  student_id uuid [not null]
+  course_id uuid [not null]
+  source_upload_id uuid
+  semester_code varchar(24) [not null]
+  attempt_no smallint [not null]
+  credit_hours numeric(5,2) [not null]
+  grade varchar(12) [not null]
+  outcome varchar(20) [not null]
+  verification_status varchar(24) [not null]
+  verified_by uuid
+  verified_at timestamptz
+  indexes {
+    (student_id, course_id, attempt_no) [unique]
+  }
+  Note: 'Course attempts used for credits and eligibility. Rules: UQ(student_id, course_id, attempt_no); attempt >=1; latest attempt only, passed credits counted once, source must belong to student. Derive earned credits; preserve prior attempts. Source: FR-L2/L3'
+}
+
+Table registration_windows {
+  window_id uuid [pk, not null]
+  batch_id uuid [not null]
+  term_id uuid [not null]
+  phase varchar(12) [not null]
+  opens_at timestamptz [not null]
+  closes_at timestamptz [not null]
+  created_by uuid [not null]
+  Note: 'Registration access windows per batch and phase. Rules: Phase FYP0, FYP1, FYP2; closes after opens; no overlapping active windows for same batch/phase. Source: FR-L1; Handbook Step 1'
+}
+
+Table fyp_registrations {
+  registration_id uuid [pk, not null]
+  student_id uuid [not null]
+  window_id uuid [not null]
+  group_id uuid
+  attempt_no smallint [not null]
+  status varchar(24) [not null]
+  comsis_confirmed_at timestamptz
+  submitted_at timestamptz
+  decided_by uuid
+  decided_at timestamptz
+  decision_reason text
+  indexes {
+    (student_id, window_id, attempt_no) [unique]
+  }
+  Note: 'Individual registration attempt and final decision across stages. Rules: UQ(student_id, window_id, attempt_no); only one active approved registration per student and academic phase; FYP1 gate accepted scope; FYP2 gate FYP1 pass and consecutive term unless approved policy exemption; verify external COMSIS registration manually (no integration). Source: FR-L1–L4; Handbook Scope, Step 1, II'
+}
+
+Table eligibility_checks {
+  eligibility_id uuid [pk, not null]
+  registration_id uuid [not null]
+  policy_id uuid [not null]
+  earned_credits numeric(6,2) [not null]
+  required_credits numeric(6,2)
+  failed_or_missing jsonb [not null]
+  result_evidence jsonb [not null]
+  status varchar(24) [not null]
+  calculated_at timestamptz [not null]
+  reviewed_by uuid
+  reviewed_at timestamptz
+  review_reason text
+  Note: 'Historical recalculation and reviewer decision per registration. Rules: Evidence snapshot of verified results and requirement version; recompute on change; not eligible/pending/eligible; final approval by coordinator. Source: FR-L3/L4'
+}
+
+Table academic_terms {
+  term_id uuid [pk, not null]
+  term_code varchar(24) [not null, unique]
+  sequence_no integer [not null, unique]
+  starts_on date [not null]
+  ends_on date [not null]
+  Note: 'Chronological university semesters, independent of cohort. Rules: Dates ordered and nonoverlapping; consecutive term rule uses sequence_no; support repeat registrations in later terms. Source: Handbook Miscellaneous; Steps 1, II'
+}
+
+// 03 Groups & supervision
+Table fyp_groups {
+  group_id uuid [pk, not null]
+  batch_id uuid [not null]
+  group_code varchar(40) [not null, unique]
+  group_title varchar(250) [not null]
+  status varchar(24) [not null]
+  finalized_at timestamptz
+  created_at timestamptz [not null]
+  Note: 'Stable group identity with lifecycle and permanent public code. Rules: Draft groups may be proposed; minimum 2 maximum 4 at scope submission/finalization; code never reused; approved title derived/synchronized from accepted proposal version. Source: FR-A2/A4, L1/L5; Handbook Scope'
+}
+
+Table group_members {
+  membership_id uuid [pk, not null]
+  group_id uuid [not null]
+  student_id uuid [not null]
+  status varchar(24) [not null]
+  invited_at timestamptz [not null]
+  joined_at timestamptz
+  left_at timestamptz
+  approved_by uuid
+  Note: 'Temporal membership including historical grading targets. Rules: Prevent overlapping active approved membership in multiple groups; preserve prior membership for grading; group batch matches student registration unless authorized change. Proposed/invited rows support registration. Source: FR-A3/A4, L1/L4'
+}
+
+Table supervisor_assignments {
+  supervisor_assignment_id uuid [pk, not null]
+  group_id uuid [not null]
+  faculty_id uuid [not null]
+  assignment_role varchar(20) [not null]
+  status varchar(24) [not null]
+  assigned_by uuid [not null]
+  assigned_at timestamptz [not null]
+  ended_at timestamptz
+  Note: 'Time-bound primary or approved co-supervisor assignment. Rules: One active primary supervisor per group; verify DMS full-time; enforce capacity with transaction lock; co-supervision only if approved policy. Source: Handbook Scope, Supervisor; Proposal template'
+}
+
+Table supervisor_consents {
+  consent_id uuid [pk, not null]
+  supervisor_assignment_id uuid [not null]
+  scope_version_id uuid [not null]
+  consent_status varchar(24) [not null]
+  signed_at timestamptz
+  evidence_file_id uuid
+  indexes {
+    (supervisor_assignment_id, scope_version_id) [unique]
+  }
+  Note: 'Consent to supervise; tied to exact scope version. Rules: UQ(supervisor_assignment_id, scope_version_id); consent only by assigned supervisor; scope and assignment must match group. Source: Scope form C; Handbook Scope'
+}
+
+Table group_change_requests {
+  request_id uuid [pk, not null]
+  group_id uuid [not null]
+  requested_by uuid [not null]
+  request_type varchar(30) [not null]
+  proposed_change jsonb [not null]
+  reason text [not null]
+  status varchar(24) [not null]
+  submitted_at timestamptz [not null]
+  resolved_at timestamptz
+  Note: 'Formal requests to change title/idea/member/supervisor, or exemption. Rules: Structured payload with validated references; no direct change after finalization; preserve old records; required approvals depend on type and phase. Source: Handbook Scope, Misc rules; FR-A4'
+}
+
+Table change_request_approvals {
+  approval_id uuid [pk, not null]
+  request_id uuid [not null]
+  approver_id uuid [not null]
+  approval_capacity varchar(30) [not null]
+  decision varchar(24) [not null]
+  reason text
+  decided_at timestamptz [not null]
+  indexes {
+    (request_id, approver_id, approval_capacity) [unique]
+  }
+  Note: 'Committee, supervisor, HoD decision records. Rules: UQ(request_id, approver_id, approval_capacity); enforce required approval policy and audit effective changes. Source: Handbook Miscellaneous, Scope'
+}
+
+Table group_resource_requests {
+  resource_request_id uuid [pk, not null]
+  group_id uuid [not null]
+  requested_by uuid [not null]
+  description text [not null]
+  availability text
+  estimated_cost numeric(12,2)
+  currency_code char(3)
+  supervisor_approved_at timestamptz
+  status varchar(24) [not null]
+  decided_by uuid
+  decided_at timestamptz
+  decision_reason text
+  Note: 'Optional resource application for hardware/software and allocation case-by-case. Rules: Not a procurement system; supervisor approval and authorized committee disposition; equipment provision is not guaranteed. Source: Handbook Step 2 (supplementary)'
+}
+
+// 04 Project ideas, scope & proposals
+Table project_ideas {
+  idea_id uuid [pk, not null]
+  submitted_by uuid [not null]
+  representative_id uuid
+  title varchar(250) [not null]
+  problem_statement text [not null]
+  difficulty_level varchar(24) [not null]
+  data_available text
+  duration varchar(100)
+  confidentiality_notes text
+  submission_cutoff timestamptz
+  status varchar(24) [not null]
+  created_at timestamptz [not null]
+  Note: 'Idea submissions from any eligible source, not only industry. Rules: Representative must belong to submitter if linked. Confidential content private; edit only until cut-off and assignment. Approve before discovery. Source: FR-I1–I4; Idea form'
+}
+
+Table idea_reviews {
+  idea_review_id uuid [pk, not null]
+  idea_id uuid [not null]
+  reviewer_id uuid [not null]
+  decision varchar(24) [not null]
+  reason text
+  reviewed_at timestamptz [not null]
+  Note: 'Review history including changes requested, decisions and reasons. Rules: Coordinator decisions logged; approved public-facing content only. Source: FR-I2'
+}
+
+Table project_idea_deliverables {
+  deliverable_id uuid [pk, not null]
+  idea_id uuid [not null]
+  deliverable_description text [not null]
+  sequence smallint [not null]
+  indexes {
+    (idea_id, sequence) [unique]
+  }
+  Note: 'Expected artifacts for a suggested idea. Rules: UQ(idea_id, sequence); positive sequence. Source: FR-I1; Idea form'
+}
+
+Table project_idea_skills {
+  skill_id uuid [pk, not null]
+  idea_id uuid [not null]
+  skill_name varchar(120) [not null]
+  indexes {
+    (idea_id, skill_name) [unique]
+  }
+  Note: 'Prerequisite skills used for filtering. Rules: UQ(idea_id, skill_name) using normalized skill name. Source: FR-I1/I2; Idea form'
+}
+
+Table project_idea_resources {
+  resource_id uuid [pk, not null]
+  idea_id uuid [not null]
+  resource_name varchar(200) [not null]
+  resource_url text
+  file_id uuid
+  resource_description text
+  visibility varchar(24) [not null]
+  approved_by uuid
+  Note: 'References or approved private data resources. Rules: 2–5 references requested by form; never expose company-supplied data without approval. Require URL or file. Source: FR-I1/I4; Idea form'
+}
+
+Table idea_allocations {
+  allocation_id uuid [pk, not null]
+  idea_id uuid [not null]
+  group_id uuid [not null]
+  allocated_by uuid [not null]
+  allocated_at timestamptz [not null]
+  released_at timestamptz
+  Note: 'Historical exclusive claim by a group. Rules: At most one active allocation per exclusive idea and per group\'s selected idea; lock transaction; notify company. Source: FR-I3'
+}
+
+Table proposals {
+  proposal_id uuid [pk, not null]
+  group_id uuid
+  idea_id uuid
+  origin varchar(24) [not null]
+  historical_batch varchar(100)
+  original_proposal_date date
+  source_reference text
+  outcome varchar(24) [not null]
+  archived_at timestamptz
+  created_at timestamptz [not null]
+  Note: 'Canonical live and historical proposal identity; archived records stay searchable. Rules: Live proposals require group. Imported archive records may omit group and must have source/year; unknown date means reuse lock needs human review. One active accepted proposal per group. Replaces archive_proposals with unified searchable records. Source: FR-B1/B2/B3/B5, I4'
+}
+
+Table proposal_versions {
+  proposal_version_id uuid [pk, not null]
+  proposal_id uuid [not null]
+  version_no integer [not null]
+  title varchar(250) [not null]
+  summary text [not null]
+  scope_version_id uuid
+  submission_version_id uuid
+  created_by uuid
+  submitted_at timestamptz
+  created_at timestamptz [not null]
+  indexes {
+    (proposal_id, version_no) [unique]
+  }
+  Note: 'Immutable proposal text/version used for checks and defenses. Rules: UQ(proposal_id, version_no); draft editable until submitted; immutable submitted version. Link scope/submission within same group. Original date used in reuse rule. Source: FR-B1/B5, J2, L5; Proposal format'
+}
+
+Table scopes {
+  scope_id uuid [pk, not null]
+  group_id uuid [not null]
+  created_at timestamptz [not null]
+  Note: 'Scope identity belonging to one group. Rules: UQ(group_id); version history holds revisions; accepted version determined by stage decision. Source: FR-K1/K2, L5'
+}
+
+Table scope_versions {
+  scope_version_id uuid [pk, not null]
+  scope_id uuid [not null]
+  version_no integer [not null]
+  title varchar(250) [not null]
+  problem_statement text [not null]
+  data_description text [not null]
+  methods text [not null]
+  expected_deliverables text [not null]
+  organization_id uuid
+  submission_version_id uuid
+  created_by uuid [not null]
+  submitted_at timestamptz
+  created_at timestamptz [not null]
+  indexes {
+    (scope_id, version_no) [unique]
+  }
+  Note: 'Structured one-page/approx. 500-word scope versions. Rules: UQ(scope_id, version_no); configured word limit; objectives 2–4 at submission; preserve submitted versions and exact scope upload (same group). Only one approved active version. Source: FR-K1/K2/L5; Scope form B'
+}
+
+Table scope_objectives {
+  objective_id uuid [pk, not null]
+  scope_version_id uuid [not null]
+  objective_text text [not null]
+  sequence smallint [not null]
+  indexes {
+    (scope_version_id, sequence) [unique]
+  }
+  Note: 'Ordered structured objectives for a particular scope version. Rules: UQ(scope_version_id, sequence); 2–4 at submission. Source: Scope form B'
+}
+
+Table scope_declarations {
+  declaration_id uuid [pk, not null]
+  scope_version_id uuid [not null]
+  membership_id uuid [not null]
+  declared_at timestamptz [not null]
+  evidence_file_id uuid
+  indexes {
+    (scope_version_id, membership_id) [unique]
+  }
+  Note: 'Individual originality and finalization declaration. Rules: UQ(scope_version_id, membership_id); member must be in scope group; all active members consent before presentation. Source: Scope form D'
+}
+
+// 05 Milestones, panels & decisions
+Table milestone_definitions {
+  milestone_type_id uuid [pk, not null]
+  milestone_code varchar(50) [not null, unique]
+  phase varchar(12) [not null]
+  title varchar(200) [not null]
+  is_evaluation boolean [not null]
+  default_week smallint
+  Note: 'Stable stage and milestone codes, shared with grading components. Rules: FYP0/1/2; distinct scope, proposal, technical, poster, report, progress, pre-job fair, industrial, final; week guidance not actual deadline. Source: Handbook execution tables; FR-G1/K1'
+}
+
+Table batch_milestones {
+  batch_milestone_id uuid [pk, not null]
+  batch_id uuid [not null]
+  term_id uuid [not null]
+  milestone_type_id uuid [not null]
+  title varchar(200) [not null]
+  description text
+  opens_at timestamptz
+  due_at timestamptz [not null]
+  late_policy varchar(24) [not null]
+  upload_link_expires_at timestamptz
+  required_evaluators smallint
+  created_by uuid [not null]
+  indexes {
+    (batch_id, term_id, milestone_type_id) [unique]
+  }
+  Note: 'Batch-level deadline, event window and late policy. Rules: UQ(batch_id, term_id, milestone_type_id); required evaluators configurable; links generated for authenticated uploads, no public access. Source: FR-G1/G2, J1, C11'
+}
+
+Table group_milestones {
+  group_milestone_id uuid [pk, not null]
+  group_id uuid [not null]
+  batch_milestone_id uuid [not null]
+  status varchar(24) [not null]
+  completed_at timestamptz
+  indexes {
+    (group_id, batch_milestone_id) [unique]
+  }
+  Note: 'Instance of a batch milestone for a group; covers missing work. Rules: UQ(group_id, batch_milestone_id); same batch; derive effective due date from approved override; stage gates enforced. Source: FR-E1, G2, J3, K2'
+}
+
+Table milestone_overrides {
+  override_id uuid [pk, not null]
+  group_milestone_id uuid [not null]
+  previous_due_at timestamptz [not null]
+  revised_due_at timestamptz [not null]
+  decision_id uuid
+  reason text [not null]
+  approved_by uuid [not null]
+  created_at timestamptz [not null]
+  Note: 'Explicit group-specific extension or changed deadline history. Rules: Newest valid approved override applies; no silent overwrite; links decision in same group. Atomic policy update. Source: FR-K2, J2; Handbook re-evaluation'
+}
+
+Table panels {
+  panel_id uuid [pk, not null]
+  batch_id uuid [not null]
+  panel_name varchar(150) [not null]
+  panel_type varchar(24) [not null]
+  status varchar(24) [not null]
+  indexes {
+    (batch_id, panel_name) [unique]
+  }
+  Note: 'Panel definition by batch, purpose and type. Rules: UQ(batch_id,panel_name); panel types scope/defense/technical/poster/industrial/etc. Source: FR-F1'
+}
+
+Table panel_members {
+  panel_member_id uuid [pk, not null]
+  panel_id uuid [not null]
+  user_id uuid [not null]
+  member_role varchar(24) [not null]
+  joined_at timestamptz [not null]
+  left_at timestamptz
+  Note: 'Authorized panel seats with date history and convener role. Rules: One active seat per panel/user; convener assigned where required; verified industry invite for industrial panel. Source: FR-F1, I5; scope form'
+}
+
+Table group_panel_assignments {
+  panel_assignment_id uuid [pk, not null]
+  group_milestone_id uuid [not null]
+  panel_id uuid [not null]
+  assigned_by uuid [not null]
+  assigned_at timestamptz [not null]
+  ended_at timestamptz
+  Note: 'Panel allocated to an exact group milestone. Rules: Same batch and correct panel type; one active panel per group milestone unless approved multiple panels; historical allocations retained. Source: FR-F1, K1'
+}
+
+Table evaluation_sessions {
+  session_id uuid [pk, not null]
+  group_milestone_id uuid [not null]
+  panel_assignment_id uuid
+  rubric_id uuid [not null]
+  scope_version_id uuid
+  proposal_version_id uuid
+  attempt_no smallint [not null]
+  scheduled_at timestamptz
+  room varchar(100)
+  attendance_status varchar(24)
+  status varchar(24) [not null]
+  indexes {
+    (group_milestone_id, attempt_no) [unique]
+  }
+  Note: 'Evaluation/re-evaluation attempt, schedule and exact input version. Rules: UQ(group_milestone_id, attempt_no); schedule required for scope; same group and rubric milestone; version appropriate to stage. Scope attempt max policy; absence without approval counts rejection. Source: FR-C1/C2/F2/K1; Handbook Scope'
+}
+
+Table evaluator_exceptions {
+  exception_id uuid [pk, not null]
+  session_id uuid [not null]
+  evaluator_id uuid [not null]
+  approved_by uuid [not null]
+  reason text [not null]
+  approved_at timestamptz [not null]
+  revoked_at timestamptz
+  indexes {
+    (session_id, evaluator_id) [unique]
+  }
+  Note: 'Explicit conflict-of-interest allowance, scoped to one evaluation session. Rules: UQ(session_id,evaluator_id) for active exception; no self-approval; coordinator only. Source: Req §2; FR-F1'
+}
+
+Table stage_decisions {
+  decision_id uuid [pk, not null]
+  session_id uuid [not null]
+  decision varchar(30) [not null]
+  reason text
+  adjustments_requested text
+  next_deadline timestamptz
+  decided_by uuid [not null]
+  decided_at timestamptz [not null]
+  supersedes_decision_id uuid
+  Note: 'Committee outcome and progression gate for an evaluation attempt. Rules: Append history; at most one current decision per session; scope accepted/rejected, changes as condition; other stage outcomes configurable. Must reference session for same group. Policy gate before next registration. Source: FR-K1/K2; Handbook Scope, Steps 1–5, II'
+}
+
+Table job_fair_participations {
+  participation_id uuid [pk, not null]
+  group_milestone_id uuid [not null, unique]
+  readiness_decision_id uuid
+  implementation_pct numeric(5,2)
+  eligibility_status varchar(24) [not null]
+  participation_status varchar(24) [not null]
+  confirmed_by uuid
+  confirmed_at timestamptz
+  absence_reason text
+  Note: 'Group readiness decision, eligibility and attendance evidence. Rules: Pre-job fair clearance required, readiness expectation 80%; separate attendance record from industrial evaluation. Penalty is discretionary subject to approved rule and grade adjustment; no automatic failure. Source: Handbook pre-job fair, job fair'
+}
+
+// 06 Documents, compliance & revision
+Table stored_files {
+  file_id uuid [pk, not null]
+  storage_key text [not null, unique]
+  original_name varchar(255) [not null]
+  media_type varchar(120) [not null]
+  size_bytes bigint [not null]
+  sha256 char(64) [not null]
+  uploaded_by uuid [not null]
+  scan_status varchar(24) [not null]
+  created_at timestamptz [not null]
+  Note: 'Private object storage metadata; one immutable reference per upload. Rules: Positive size; malware scan and access gate; no public URL; signed short-lived download only after authorization. Source: FR-J1/J2; Req §8'
+}
+
+Table document_requirements {
+  document_requirement_id uuid [pk, not null]
+  batch_milestone_id uuid [not null]
+  document_type varchar(60) [not null]
+  title varchar(150) [not null]
+  required boolean [not null]
+  allowed_media_types jsonb [not null]
+  max_bytes bigint [not null]
+  requires_supervisor_approval boolean [not null]
+  requires_turnitin boolean [not null]
+  indexes {
+    (batch_milestone_id, document_type) [unique]
+  }
+  Note: 'Required artifact definitions and limits per batch milestone. Rules: UQ(batch_milestone_id,document_type); positive limit; template requirements configurable. Source: FR-E1/E2, J1; Handbook'
+}
+
+Table group_document_checklist {
+  checklist_id uuid [pk, not null]
+  group_milestone_id uuid [not null]
+  document_requirement_id uuid [not null]
+  status varchar(24) [not null]
+  received_at timestamptz
+  verified_by uuid
+  verified_at timestamptz
+  indexes {
+    (group_milestone_id, document_requirement_id) [unique]
+  }
+  Note: 'Explicit expected/received/accepted document per group milestone. Rules: UQ(group_milestone_id,document_requirement_id); requirement shares batch milestone; missing is explicit; receipt derived from submissions, acceptance conditional. Source: FR-E1, J3'
+}
+
+Table document_submissions {
+  submission_id uuid [pk, not null]
+  checklist_id uuid [not null, unique]
+  created_at timestamptz [not null]
+  Note: 'Logical submission per required checklist item. Rules: One logical submission with many immutable versions; no physical delete historical submissions. Source: FR-J1/J2'
+}
+
+Table submission_versions {
+  submission_version_id uuid [pk, not null]
+  submission_id uuid [not null]
+  file_id uuid [not null]
+  version_no integer [not null]
+  submitted_by uuid [not null]
+  submitted_at timestamptz [not null]
+  effective_due_at timestamptz [not null]
+  is_late boolean [not null]
+  status varchar(24) [not null]
+  indexes {
+    (submission_id, version_no) [unique]
+  }
+  Note: 'Versioned upload with uploader, receipt and due-date snapshot. Rules: UQ(submission_id,version_no); member authorized; late handling according to effective deadline/policy; immutable uploaded bytes; atomically set current accepted/received state. Source: FR-J2/J3'
+}
+
+Table document_reviews {
+  review_id uuid [pk, not null]
+  submission_version_id uuid [not null]
+  reviewer_id uuid [not null]
+  review_capacity varchar(24) [not null]
+  review_status varchar(24) [not null]
+  comments text
+  reviewed_at timestamptz [not null]
+  Note: 'Review on exact submitted version with decision and supervisor approval evidence. Rules: Only assigned authorized reviewer; no edit of final review, use new record. Approval required if document requirement says so. Source: FR-E1/E3; Handbook report approvals'
+}
+
+Table document_compliance_checks {
+  compliance_id uuid [pk, not null]
+  submission_version_id uuid [not null]
+  check_type varchar(30) [not null]
+  check_code varchar(60) [not null]
+  result_status varchar(24) [not null]
+  similarity_pct numeric(5,2)
+  limit_pct numeric(5,2)
+  evidence_file_id uuid
+  checked_by uuid [not null]
+  checked_at timestamptz [not null]
+  notes text
+  Note: 'Checklist or official Turnitin result on exact version. Rules: 0–100 percent, Turnitin results entered not calculated; snapshot effective threshold (default 17); > limit blocks acceptance absent approved override. Checklist stores handbook criteria separately. Source: FR-E2/E3; Req §5'
+}
+
+Table compliance_overrides {
+  override_id uuid [pk, not null]
+  compliance_id uuid [not null]
+  approved_by uuid [not null]
+  reason text [not null]
+  approved_at timestamptz [not null]
+  revoked_at timestamptz
+  Note: 'Authorized exception to exact compliance check. Rules: One active override per failed check; coordinator only; reason mandatory, audit all. Source: Req §5, FR-E2'
+}
+
+Table review_comments {
+  comment_id uuid [pk, not null]
+  review_id uuid
+  evaluation_id uuid
+  comment_type varchar(24) [not null]
+  comment_text text [not null]
+  share_with_students boolean [not null]
+  requires_response boolean [not null]
+  created_at timestamptz [not null]
+  Note: 'Actionable item from either document review or evaluation; separate internal visibility. Rules: Exactly one source FK non-null; release gate and anonymize evaluator identity. Internal comments never student-visible. Source: FR-H1; Handbook Step 2; Annotated Reply'
+}
+
+Table revision_responses {
+  response_id uuid [pk, not null]
+  comment_id uuid [not null]
+  submission_version_id uuid [not null]
+  responded_by uuid [not null]
+  response_text text [not null]
+  document_reference text [not null]
+  submitted_at timestamptz [not null]
+  verified_by uuid
+  verified_at timestamptz
+  verification_status varchar(24) [not null]
+  indexes {
+    (comment_id, submission_version_id) [unique]
+  }
+  Note: 'Student response to each evaluation comment, with precise document reference. Rules: UQ(comment_id,submission_version_id); both records same group; supervisor verifies implemented revision; preserve earlier responses. Source: Annotated Reply; Handbook Responsibilities'
+}
+
+Table evaluation_session_documents {
+  session_document_id uuid [pk, not null]
+  session_id uuid [not null]
+  submission_version_id uuid [not null]
+  added_at timestamptz [not null]
+  indexes {
+    (session_id, submission_version_id) [unique]
+  }
+  Note: 'Exact submitted document versions considered by an evaluation attempt. Rules: UQ(session_id,submission_version_id); same group and authorized document version; freeze links on evaluation submission; preserve evidence reviewed even if later revisions are uploaded. Source: Handbook evaluation forms; FR-C2/C9, J3'
+}
+
+// 07 Rubrics, grades & publication
+Table grading_schemes {
+  scheme_id uuid [pk, not null]
+  scheme_name varchar(100) [not null]
+  version varchar(30) [not null, unique]
+  status varchar(24) [not null]
+  approved_by uuid
+  approved_at timestamptz
+  Note: 'Immutable grading scheme version with policy-specific shares. Rules: Only approved scheme may be activated for batch; no editing once used; new version on change. Source: FR-A1, C2, D1; Req §5'
+}
+
+Table scheme_phases {
+  scheme_phase_id uuid [pk, not null]
+  scheme_id uuid [not null]
+  phase varchar(12) [not null]
+  evaluation_share_pct numeric(5,2) [not null]
+  supervisor_share_pct numeric(5,2) [not null]
+  supervisor_raw_max numeric(7,2) [not null]
+  indexes {
+    (scheme_id, phase) [unique]
+  }
+  Note: 'Evaluation and supervisor shares by credit-bearing FYP phase. Rules: UQ(scheme_id,phase); FYP1 confirmed 60/40 and supervisor max 40; FYP2 handbook 60/40 but industrial heading interpretation unresolved; shares sum 100. No FYP0 grading. Source: Req §5; Handbook Evaluation'
+}
+
+Table scheme_components {
+  component_id uuid [pk, not null]
+  scheme_phase_id uuid [not null]
+  milestone_type_id uuid [not null]
+  component_name varchar(150) [not null]
+  raw_max numeric(7,2)
+  weight_pct numeric(6,2) [not null]
+  sequence smallint [not null]
+  indexes {
+    (scheme_phase_id, milestone_type_id) [unique]
+    (scheme_phase_id, sequence) [unique]
+  }
+  Note: 'Component raw maxima, weights and order scoped to stage scheme. Rules: UQ(scheme_phase_id,milestone_type_id), UQ(scheme_phase_id,sequence); per-phase weights sum 100 at activation; unresolved raw max NULL prevents finalizing. FYP1 proposal 15/15, technical 25/50, poster 75/10, report raw TBC/25; FYP2 progress TBC/20, industrial 50/50, final TBC/30. Source: FR-C1/C2/D1/D4; Req §5; industrial rubric'
+}
+
+Table grade_bands {
+  grade_band_id uuid [pk, not null]
+  scheme_phase_id uuid [not null]
+  letter_grade varchar(10) [not null]
+  minimum_score numeric(6,2) [not null]
+  is_pass boolean [not null]
+  indexes {
+    (scheme_phase_id, letter_grade) [unique]
+    (scheme_phase_id, minimum_score) [unique]
+  }
+  Note: 'Official letter-grade cutoffs, when confirmed. Rules: UQ(scheme_phase_id,letter_grade), UQ(scheme_phase_id,minimum_score); 0–100; no grade publication until approved complete bands and pass criteria. Source: Handbook Compilation of Results'
+}
+
+Table rubrics {
+  rubric_id uuid [pk, not null]
+  milestone_type_id uuid [not null]
+  component_id uuid
+  rubric_name varchar(150) [not null]
+  version varchar(30) [not null]
+  is_credit_bearing boolean [not null]
+  min_acceptance_total numeric(7,2)
+  status varchar(24) [not null]
+  approved_at timestamptz
+  indexes {
+    (milestone_type_id, rubric_name, version) [unique]
+  }
+  Note: 'Versioned rubric tied to milestone; optional graded scheme component. Rules: UQ(milestone_type_id,rubric_name,version); component optional for non-credit scope; activated criteria sum equals confirmed raw max. No mutable rubric after evaluation. Source: FR-C1/C2; Scope rubric'
+}
+
+Table rubric_criteria {
+  criterion_id uuid [pk, not null]
+  rubric_id uuid [not null]
+  criterion_name varchar(200) [not null]
+  description text [not null]
+  max_marks numeric(7,2) [not null]
+  min_acceptance_marks numeric(7,2)
+  sequence smallint [not null]
+  clo_codes jsonb
+  indexes {
+    (rubric_id, sequence) [unique]
+  }
+  Note: 'Criterion description, maximum and display order. Rules: UQ(rubric_id,sequence); max >0; exact scope /15, technical /25 and industry /50 seeds; scope min acceptance total 9, relevance/feasibility 2, all other criteria 1. CLO codes supplied where present. Source: FR-C1/C7; all supplied rubrics'
+}
+
+Table rubric_performance_bands {
+  band_id uuid [pk, not null]
+  criterion_id uuid [not null]
+  band_name varchar(40) [not null]
+  score_scale varchar(16) [not null]
+  min_score numeric(7,2)
+  max_score numeric(7,2)
+  descriptor text [not null]
+  sequence smallint [not null]
+  indexes {
+    (criterion_id, sequence) [unique]
+  }
+  Note: 'Criterion-specific scoring descriptions, either points or percentages. Rules: UQ(criterion_id,sequence); scale POINT/PERCENT; band range ordered and within scale; preserve official ranges (gaps flagged for clarification). Source: FR-C1; technical and industry rubrics'
+}
+
+Table evaluations {
+  evaluation_id uuid [pk, not null]
+  session_id uuid [not null]
+  evaluator_id uuid [not null]
+  membership_id uuid
+  status varchar(24) [not null]
+  overall_comment text
+  signed_sheet_file_id uuid
+  created_at timestamptz [not null]
+  submitted_at timestamptz
+  locked_at timestamptz
+  released_at timestamptz
+  Note: 'One evaluator sheet for a group or a specific historical membership. Rules: Two partial UQ rules: (session,evaluator) for group target and (session,evaluator,membership) for individual target. Member belongs to group\'s session; evaluator authorized via active panel or coordinator and conflict exception. Draft/submitted/locked; no post-lock edit without audited unlock. Derive total from scores. Source: FR-C3–C7/C9/C11'
+}
+
+Table evaluation_scores {
+  score_id uuid [pk, not null]
+  evaluation_id uuid [not null]
+  criterion_id uuid [not null]
+  obtained_marks numeric(7,2) [not null]
+  comments text
+  indexes {
+    (evaluation_id, criterion_id) [unique]
+  }
+  Note: 'Criterion marks on a single evaluator sheet. Rules: UQ(evaluation_id,criterion_id); 0 ≤ marks ≤ criterion max; criterion belongs to session rubric; all required criteria before submit. Scope /3 integer marks; no manual total. Source: FR-C3/C7; Scope rubric'
+}
+
+Table supervisor_marks {
+  supervisor_mark_id uuid [pk, not null]
+  registration_id uuid [not null]
+  supervisor_assignment_id uuid [not null]
+  scheme_phase_id uuid [not null]
+  progress_report_id uuid
+  marks numeric(7,2) [not null]
+  notes text
+  status varchar(24) [not null]
+  entered_at timestamptz [not null]
+  locked_at timestamptz
+  indexes {
+    (registration_id, supervisor_assignment_id) [unique]
+  }
+  Note: 'Individual supervisor score for a credit-bearing stage registration. Rules: UQ(registration_id,supervisor_assignment_id); phase must match batch scheme/registration, assignment same group valid for phase. Marks within approved raw max. Co-supervisor aggregation requires policy confirmation. Source: FR-C8/C10; Handbook Evaluation'
+}
+
+Table grade_adjustments {
+  adjustment_id uuid [pk, not null]
+  registration_id uuid [not null]
+  adjustment_type varchar(30) [not null]
+  job_fair_participation_id uuid
+  adjustment_value numeric(7,2)
+  override_grade varchar(10)
+  reason text [not null]
+  approved_by uuid [not null]
+  approved_at timestamptz [not null]
+  revoked_at timestamptz
+  Note: 'Authorized individual penalty or override with evidence. Rules: Explicit approved semantics (points/percent/grade); no automatic unconfirmed penalty; evidence in audit; 35% cap for job fair subject to approved formula. Source: Handbook Misc, Job fair; Req §5'
+}
+
+Table result_publications {
+  publication_id uuid [pk, not null]
+  batch_id uuid [not null]
+  scheme_phase_id uuid [not null]
+  revision_no integer [not null]
+  status varchar(24) [not null]
+  closed_at timestamptz
+  released_at timestamptz
+  released_by uuid
+  indexes {
+    (batch_id, scheme_phase_id, revision_no) [unique]
+  }
+  Note: 'Versioned batch-level results release or closure. Rules: UQ(batch_id,scheme_phase_id,revision_no); current released version only. Before closure missing components remain pending; only documented closure counts missing as zero. Source: FR-D1/D3/D4; Req §5'
+}
+
+Table student_results {
+  result_id uuid [pk, not null]
+  publication_id uuid [not null]
+  registration_id uuid [not null]
+  evaluation_score numeric(12,6)
+  supervisor_score numeric(12,6)
+  final_score numeric(12,6)
+  letter_grade varchar(10)
+  is_pass boolean
+  calculation_details jsonb [not null]
+  calculated_at timestamptz [not null]
+  indexes {
+    (publication_id, registration_id) [unique]
+  }
+  Note: 'Derived, immutable publication snapshot, never manually keyed. Rules: UQ(publication_id,registration_id); snapshot source score IDs, scheme/rubric versions, adjustments and calculation; same batch/phase; append revised publication after change; student sees own only. Display rounding 2 decimals. Source: FR-D1/D2/D4; Req §5'
+}
+
+// 08 Progress & attendance
+Table supervisor_meetings {
+  meeting_id uuid [pk, not null]
+  group_id uuid [not null]
+  supervisor_assignment_id uuid [not null]
+  group_milestone_id uuid
+  scheduled_at timestamptz [not null]
+  held_at timestamptz
+  status varchar(24) [not null]
+  discussion_notes text
+  verified_at timestamptz
+  evidence_file_id uuid
+  Note: 'Scheduled and completed supervision meetings associated with milestones. Rules: Assignment and milestone belong to group; verify meeting logs; min two before each evaluation milestone (policy). Source: Handbook Regular Meetings, Attendance Log'
+}
+
+Table meeting_attendees {
+  attendee_id uuid [pk, not null]
+  meeting_id uuid [not null]
+  membership_id uuid [not null]
+  attendance_status varchar(24) [not null]
+  acknowledged_at timestamptz
+  indexes {
+    (meeting_id, membership_id) [unique]
+  }
+  Note: 'Per-member attendance and acknowledgement. Rules: UQ(meeting_id,membership_id); attendee belongs to group valid at meeting date. Source: Handbook Attendance Log'
+}
+
+Table supervisor_progress_reports {
+  report_id uuid [pk, not null]
+  group_id uuid [not null]
+  supervisor_assignment_id uuid [not null]
+  period_start date [not null]
+  period_end date [not null]
+  work_done text [not null]
+  implementation_pct numeric(5,2) [not null]
+  iterations_completed integer [not null]
+  issues text
+  next_steps text
+  attachment_file_id uuid
+  created_at timestamptz [not null]
+  Note: 'Dated group progress notes, implementation, iterations and next steps. Rules: Period order, 0–100 implementation, iterations nonnegative; supervisor assignment valid; overdue report flag from configured interval. Source: FR-C10; Handbook Supervisor'
+}
+
+Table student_progress_reviews {
+  student_review_id uuid [pk, not null]
+  membership_id uuid [not null]
+  meeting_id uuid
+  supervisor_assignment_id uuid [not null]
+  period_start date [not null]
+  period_end date [not null]
+  student_progress text [not null]
+  problems text
+  next_month_plan text
+  supervisor_comments text
+  student_ack_at timestamptz
+  supervisor_verified_at timestamptz
+  submitted_at timestamptz
+  evidence_file_id uuid
+  Note: 'Monthly individual student review, supervisor verification and signatures. Rules: Monthly review, send progress report 3 working days before review recommended; submit within week; authorized supervisor verifies. Source: Handbook Monthly Progress Review form'
+}
+
+Table student_task_allocations {
+  task_id uuid [pk, not null]
+  membership_id uuid [not null]
+  report_id uuid
+  assigned_by uuid [not null]
+  task_description text [not null]
+  assigned_at timestamptz [not null]
+  due_at timestamptz
+  completed_at timestamptz
+  status varchar(24) [not null]
+  Note: 'Individual contribution and work allocation evidence. Rules: Membership/group alignment with report; preserve monthly work evidence. Source: Handbook Supervisor; Proposal work division'
+}
+
+Table student_warnings {
+  warning_id uuid [pk, not null]
+  membership_id uuid [not null]
+  issued_by uuid [not null]
+  warning_reason text [not null]
+  issued_at timestamptz [not null]
+  acknowledged_at timestamptz
+  escalated_to uuid
+  escalated_at timestamptz
+  resolution text
+  Note: 'Formal supervisor warning and escalation for missed appointments/contribution. Rules: Record warning before escalation; removal/debarment and F grade require authorized workflow, not automatic. Source: Handbook Miscellaneous; Responsibilities'
+}
+
+// 09 Proposal similarity
+Table similarity_rules {
+  similarity_rule_id uuid [pk, not null]
+  version varchar(30) [not null, unique]
+  flag_threshold_pct numeric(5,2) [not null]
+  reuse_lock_years smallint [not null]
+  algorithm_version varchar(120) [not null]
+  approved_by uuid
+  approved_at timestamptz
+  status varchar(24) [not null]
+  Note: 'Immutable policy threshold, reuse lock and scoring configuration. Rules: Documented 75% inclusive and 3 calendar years. Score mapping and threshold calibration must be validated; do not equate to plagiarism. Approved version selected per run. Source: FR-B3/B5; Req §5'
+}
+
+Table proposal_embeddings {
+  embedding_id uuid [pk, not null]
+  proposal_version_id uuid [not null]
+  model_id varchar(120) [not null]
+  model_version varchar(80) [not null]
+  dimensions integer [not null]
+  content_hash char(64) [not null]
+  embedding vector [not null]
+  created_at timestamptz [not null]
+  indexes {
+    (proposal_version_id, model_id, model_version, content_hash) [unique]
+  }
+  Note: 'Versioned embeddings of authorized proposal text for similarity. Rules: UQ(proposal_version_id,model_id,model_version,content_hash); dimensions positive and consistent with vector; compare only compatible model versions. No member identity in embeddings. Source: FR-B3/B5; technical design'
+}
+
+Table similarity_check_runs {
+  run_id uuid [pk, not null]
+  similarity_rule_id uuid [not null]
+  requested_by uuid [not null]
+  proposal_version_id uuid
+  scope_version_id uuid
+  search_kind varchar(24) [not null]
+  query_digest char(64) [not null]
+  status varchar(24) [not null]
+  requested_at timestamptz [not null]
+  completed_at timestamptz
+  Note: 'Formal proposal check or self-service search with auditable metadata. Rules: Formal check targets exact submitted proposal or scope version (XOR); self-service draft not a submission, digest-only by default for privacy. Query executed against authorized searchable corpus. Exclude own proposal/version. Source: FR-B3/B5, L5'
+}
+
+Table similarity_matches {
+  match_id uuid [pk, not null]
+  run_id uuid [not null]
+  matched_proposal_version_id uuid [not null]
+  similarity_pct numeric(5,2) [not null]
+  match_rank integer [not null]
+  matched_original_date date
+  flagged boolean [not null]
+  lock_until date
+  evidence jsonb
+  indexes {
+    (run_id, matched_proposal_version_id) [unique]
+    (run_id, match_rank) [unique]
+  }
+  Note: 'Ranked match with score, original date and lock calculation. Rules: UQ(run_id,matched_proposal_version_id), UQ(run_id,match_rank); score 0–100; flag ≥ threshold; 3 years from matched original date, not run date; dates unknown require review; self-service output titles/years/scores/status only. Source: FR-B3/B5; Req §5'
+}
+
+Table similarity_overrides {
+  override_id uuid [pk, not null]
+  match_id uuid [not null]
+  approved_by uuid [not null]
+  reason text [not null]
+  decision varchar(24) [not null]
+  approved_at timestamptz [not null]
+  revoked_at timestamptz
+  Note: 'Coordinator exception to a specific proposal similarity finding. Rules: One active override per match; mandatory reason; self-service searches cannot authorize reuse; formal submitted proposal clearance checks all current locked matches. Source: FR-B4; Req §5'
+}
+
+// 10 Feedback, delivery & audit
+Table feedback_templates {
+  template_id uuid [pk, not null]
+  template_name varchar(150) [not null]
+  template_kind varchar(24) [not null]
+  version varchar(30) [not null]
+  template_file_id uuid
+  subject_template text
+  body_template text
+  status varchar(24) [not null]
+  indexes {
+    (template_name, template_kind, version) [unique]
+  }
+  Note: 'Versioned Word/PDF and email template metadata. Rules: UQ(template_name,template_kind,version); only authorized edits; activated version immutable. No untrusted template execution. Source: FR-H1; Req §7'
+}
+
+Table stage_feedback {
+  feedback_id uuid [pk, not null]
+  group_milestone_id uuid [not null]
+  decision_id uuid
+  template_id uuid [not null]
+  version_no integer [not null]
+  word_file_id uuid
+  pdf_file_id uuid
+  generated_by uuid [not null]
+  status varchar(24) [not null]
+  hold boolean [not null]
+  generated_at timestamptz [not null]
+  approved_by uuid
+  approved_at timestamptz
+  released_at timestamptz
+  indexes {
+    (group_milestone_id, version_no) [unique]
+  }
+  Note: 'Versioned per-group feedback artifact, hold/approval and milestone. Rules: UQ(group_milestone_id,version_no); preview and approval before send; internal remarks omitted, names withheld; shared group doc cannot expose another member\'s private individual grade. Personal marks through authorized individual view. Source: FR-H1; Req §7; Handbook Step 2'
+}
+
+Table feedback_delivery_batches {
+  delivery_batch_id uuid [pk, not null]
+  email_template_id uuid [not null]
+  created_by uuid [not null]
+  status varchar(24) [not null]
+  created_at timestamptz [not null]
+  confirmed_by uuid
+  confirmed_at timestamptz
+  Note: 'Coordinator-approved selected send list and template. Rules: Preview and explicit confirmation required; freeze recipient list and item attachment version at confirmation; enforce hold exclusions. Source: Req §7'
+}
+
+Table email_delivery_logs {
+  delivery_id uuid [pk, not null]
+  delivery_batch_id uuid [not null]
+  feedback_id uuid [not null]
+  attempt_no integer [not null]
+  subject text [not null]
+  body text [not null]
+  delivery_status varchar(24) [not null]
+  provider_message_id varchar(200)
+  sent_at timestamptz
+  error_summary text
+  indexes {
+    (delivery_batch_id, feedback_id, attempt_no) [unique]
+  }
+  Note: 'Per-group email attempt, retry and provider delivery status. Rules: UQ(delivery_batch_id,feedback_id,attempt_no); retries separate records; no send until confirmed; provider webhook authenticated; sent/failed/bounced tracked. Source: FR-H1; Req §7'
+}
+
+Table feedback_recipients {
+  recipient_id uuid [pk, not null]
+  delivery_id uuid [not null]
+  user_id uuid [not null]
+  email_snapshot varchar(255) [not null]
+  recipient_kind varchar(12) [not null]
+  delivery_status varchar(24)
+  indexes {
+    (delivery_id, email_snapshot, recipient_kind) [unique]
+  }
+  Note: 'Frozen To/Cc recipient snapshot for each delivery. Rules: UQ(delivery_id,email_snapshot,recipient_kind); members To, assigned supervisor Cc; no other group data. Export email list only to authorized coordinator. Source: Req §7'
+}
+
+Table notifications {
+  notification_id uuid [pk, not null]
+  recipient_id uuid [not null]
+  group_id uuid
+  notification_type varchar(50) [not null]
+  message text [not null]
+  status varchar(24) [not null]
+  created_at timestamptz [not null]
+  read_at timestamptz
+  Note: 'In-app and queued notification records for receipts, deadlines and idea status. Rules: Recipient scoped, no confidential grades in untrusted channels; deduplicate background jobs. Email reminders optional FR-G3; submission receipts and idea allocation notifications required. Source: FR-G3, I3, J2'
+}
+
+Table industry_messages {
+  message_id uuid [pk, not null]
+  representative_id uuid [not null]
+  sender_id uuid [not null]
+  recipient_id uuid [not null]
+  idea_id uuid
+  message_text text [not null]
+  sent_at timestamptz [not null]
+  read_at timestamptz
+  Note: 'Private coordinator-partner correspondence. Rules: Only representative and authorized coordinator; no other company\'s ideas or student private information. Source: Req §2 industry partner'
+}
+
+Table import_batches {
+  import_id uuid [pk, not null]
+  batch_id uuid [not null]
+  file_id uuid [not null]
+  uploaded_by uuid [not null]
+  status varchar(24) [not null]
+  preview_errors jsonb
+  created_at timestamptz [not null]
+  confirmed_at timestamptz
+  committed_at timestamptz
+  Note: 'Bulk workbook/CSV import preview, validation and atomic commit. Rules: Preview and errors before confirmation; atomic commit or clearly reconciled rows; idempotency by import identifier/file; avoid importing secrets. Source: FR-A5'
+}
+
+Table audit_logs {
+  audit_id uuid [pk, not null]
+  actor_id uuid
+  action varchar(100) [not null]
+  entity_type varchar(80) [not null]
+  entity_key text [not null]
+  old_value jsonb
+  new_value jsonb
+  reason text
+  correlation_id uuid
+  created_at timestamptz [not null]
+  Note: 'Append-only privileged activity history and sanitized old/new evidence. Rules: Polymorphic audit target intentionally no FK; append-only application role with restricted read; redact secrets and protected raw documents, preserve mark/lock/unlock/override/email evidence. DB and backup enforcement needed. Source: Req §6/8, §5'
+}
+
+// 11 Optional RAG extension
+Table knowledge_documents {
+  knowledge_document_id uuid [pk, not null]
+  file_id uuid
+  proposal_version_id uuid
+  title varchar(250) [not null]
+  source_type varchar(30) [not null]
+  source_reference text [not null]
+  visibility varchar(24) [not null]
+  approved_by uuid
+  approved_at timestamptz
+  revoked_at timestamptz
+  Note: 'Approved RAG knowledge source independent of student search corpus. Rules: Exactly one file or approved proposal version source. Student-visible proposal source limited to authorized metadata, never full text. No raw transcripts, evaluation sheets or confidential company data in general RAG. Source: User requested extension; FR-B5, I4 privacy restrictions'
+}
+
+Table knowledge_access_rules {
+  access_rule_id uuid [pk, not null]
+  knowledge_document_id uuid [not null]
+  role_id uuid
+  group_id uuid
+  granted_by uuid [not null]
+  granted_at timestamptz [not null]
+  revoked_at timestamptz
+  Note: 'Explicit role/group scope on approved RAG content. Rules: Require scoped role or group; both non-null means both predicates; no default access; authorize before retrieval, re-check source at generation. Deny confidentiality overrides. Source: User extension; Req §2/8'
+}
+
+Table document_chunks {
+  chunk_id uuid [pk, not null]
+  knowledge_document_id uuid [not null]
+  chunk_no integer [not null]
+  source_location varchar(150) [not null]
+  content_text text [not null]
+  content_hash char(64) [not null]
+  model_id varchar(120) [not null]
+  model_version varchar(80) [not null]
+  dimensions integer [not null]
+  embedding vector [not null]
+  created_at timestamptz [not null]
+  indexes {
+    (knowledge_document_id, chunk_no, model_id, model_version) [unique]
+  }
+  Note: 'Indexed text slices with source location and compatible embedding model. Rules: UQ(knowledge_document_id,chunk_no,model_id,model_version); immutable indexed source; delete/invalidate index on revocation according to policy; no retrieval of unauthorized row. Source: User requested RAG'
+}
+
+Table document_processing_jobs {
+  job_id uuid [pk, not null]
+  knowledge_document_id uuid
+  proposal_version_id uuid
+  job_type varchar(30) [not null]
+  idempotency_key varchar(180) [not null, unique]
+  status varchar(24) [not null]
+  attempt_count integer [not null]
+  created_at timestamptz [not null]
+  completed_at timestamptz
+  error_summary text
+  Note: 'Durable asynchronous processing, retries and provenance. Rules: Exactly one target source; retry safely; sanitize errors; index only approved/authorized content; may support proposal vectors without RAG feature. Source: Technical design; user extension'
+}
+
+Table rag_query_logs {
+  query_id uuid [pk, not null]
+  requested_by uuid [not null]
+  query_digest char(64) [not null]
+  model_version varchar(120) [not null]
+  status varchar(24) [not null]
+  requested_at timestamptz [not null]
+  completed_at timestamptz
+  Note: 'Minimal retrieval request metadata (no raw sensitive prompts by default). Rules: Retain minimal metadata per university policy; no transcript/grade content in prompt logs. Treat retrieved content as untrusted; no automatic write tools. Source: User requested RAG'
+}
+
+Table rag_retrieval_sources {
+  retrieval_id uuid [pk, not null]
+  query_id uuid [not null]
+  chunk_id uuid [not null]
+  rank integer [not null]
+  relevance_score numeric(9,6)
+  indexes {
+    (query_id, chunk_id) [unique]
+    (query_id, rank) [unique]
+  }
+  Note: 'Evidence of retrieved chunk references for a query. Rules: UQ(query_id,chunk_id), UQ(query_id,rank); query actor must have been allowed at retrieval; revoked references never redisplayed without current permission. Source: User requested RAG'
+}
+
+Ref: user_roles.user_id > users.user_id
+Ref: user_roles.role_id > roles.role_id
+Ref: user_roles.granted_by > users.user_id
+Ref: role_permissions.role_id > roles.role_id
+Ref: role_permissions.permission_id > permissions.permission_id
+Ref: users.user_id - faculty_profiles.user_id
+Ref: faculty_profiles.verified_by > users.user_id
+Ref: industry_representatives.user_id > users.user_id
+Ref: industry_representatives.organization_id > industry_organizations.organization_id
+Ref: batches.scheme_id > grading_schemes.scheme_id
+Ref: batches.policy_id > academic_policies.policy_id
+Ref: academic_policies.approved_by > users.user_id
+Ref: users.user_id - students.user_id
+Ref: students.batch_id > batches.batch_id
+Ref: policy_prerequisites.policy_id > academic_policies.policy_id
+Ref: policy_prerequisites.course_id > courses.course_id
+Ref: academic_result_uploads.student_id > students.student_id
+Ref: academic_result_uploads.file_id > stored_files.file_id
+Ref: academic_result_uploads.verified_by > users.user_id
+Ref: student_course_results.student_id > students.student_id
+Ref: student_course_results.course_id > courses.course_id
+Ref: student_course_results.source_upload_id > academic_result_uploads.upload_id
+Ref: student_course_results.verified_by > users.user_id
+Ref: registration_windows.batch_id > batches.batch_id
+Ref: registration_windows.term_id > academic_terms.term_id
+Ref: registration_windows.created_by > users.user_id
+Ref: fyp_registrations.student_id > students.student_id
+Ref: fyp_registrations.window_id > registration_windows.window_id
+Ref: fyp_registrations.group_id > fyp_groups.group_id
+Ref: fyp_registrations.decided_by > users.user_id
+Ref: eligibility_checks.registration_id > fyp_registrations.registration_id
+Ref: eligibility_checks.policy_id > academic_policies.policy_id
+Ref: eligibility_checks.reviewed_by > users.user_id
+Ref: fyp_groups.batch_id > batches.batch_id
+Ref: group_members.group_id > fyp_groups.group_id
+Ref: group_members.student_id > students.student_id
+Ref: group_members.approved_by > users.user_id
+Ref: supervisor_assignments.group_id > fyp_groups.group_id
+Ref: supervisor_assignments.faculty_id > faculty_profiles.faculty_id
+Ref: supervisor_assignments.assigned_by > users.user_id
+Ref: supervisor_consents.supervisor_assignment_id > supervisor_assignments.supervisor_assignment_id
+Ref: supervisor_consents.scope_version_id > scope_versions.scope_version_id
+Ref: supervisor_consents.evidence_file_id > stored_files.file_id
+Ref: group_change_requests.group_id > fyp_groups.group_id
+Ref: group_change_requests.requested_by > users.user_id
+Ref: change_request_approvals.request_id > group_change_requests.request_id
+Ref: change_request_approvals.approver_id > users.user_id
+Ref: project_ideas.submitted_by > users.user_id
+Ref: project_ideas.representative_id > industry_representatives.representative_id
+Ref: idea_reviews.idea_id > project_ideas.idea_id
+Ref: idea_reviews.reviewer_id > users.user_id
+Ref: project_idea_deliverables.idea_id > project_ideas.idea_id
+Ref: project_idea_skills.idea_id > project_ideas.idea_id
+Ref: project_idea_resources.idea_id > project_ideas.idea_id
+Ref: project_idea_resources.file_id > stored_files.file_id
+Ref: project_idea_resources.approved_by > users.user_id
+Ref: idea_allocations.idea_id > project_ideas.idea_id
+Ref: idea_allocations.group_id > fyp_groups.group_id
+Ref: idea_allocations.allocated_by > users.user_id
+Ref: proposals.group_id > fyp_groups.group_id
+Ref: proposals.idea_id > project_ideas.idea_id
+Ref: proposal_versions.proposal_id > proposals.proposal_id
+Ref: proposal_versions.scope_version_id > scope_versions.scope_version_id
+Ref: proposal_versions.submission_version_id > submission_versions.submission_version_id
+Ref: proposal_versions.created_by > users.user_id
+Ref: scopes.group_id > fyp_groups.group_id
+Ref: scope_versions.scope_id > scopes.scope_id
+Ref: scope_versions.organization_id > industry_organizations.organization_id
+Ref: scope_versions.submission_version_id > submission_versions.submission_version_id
+Ref: scope_versions.created_by > users.user_id
+Ref: scope_objectives.scope_version_id > scope_versions.scope_version_id
+Ref: scope_declarations.scope_version_id > scope_versions.scope_version_id
+Ref: scope_declarations.membership_id > group_members.membership_id
+Ref: scope_declarations.evidence_file_id > stored_files.file_id
+Ref: batch_milestones.batch_id > batches.batch_id
+Ref: batch_milestones.term_id > academic_terms.term_id
+Ref: batch_milestones.milestone_type_id > milestone_definitions.milestone_type_id
+Ref: batch_milestones.created_by > users.user_id
+Ref: group_milestones.group_id > fyp_groups.group_id
+Ref: group_milestones.batch_milestone_id > batch_milestones.batch_milestone_id
+Ref: milestone_overrides.group_milestone_id > group_milestones.group_milestone_id
+Ref: milestone_overrides.decision_id > stage_decisions.decision_id
+Ref: milestone_overrides.approved_by > users.user_id
+Ref: panels.batch_id > batches.batch_id
+Ref: panel_members.panel_id > panels.panel_id
+Ref: panel_members.user_id > users.user_id
+Ref: group_panel_assignments.group_milestone_id > group_milestones.group_milestone_id
+Ref: group_panel_assignments.panel_id > panels.panel_id
+Ref: group_panel_assignments.assigned_by > users.user_id
+Ref: evaluation_sessions.group_milestone_id > group_milestones.group_milestone_id
+Ref: evaluation_sessions.panel_assignment_id > group_panel_assignments.panel_assignment_id
+Ref: evaluation_sessions.rubric_id > rubrics.rubric_id
+Ref: evaluation_sessions.scope_version_id > scope_versions.scope_version_id
+Ref: evaluation_sessions.proposal_version_id > proposal_versions.proposal_version_id
+Ref: evaluator_exceptions.session_id > evaluation_sessions.session_id
+Ref: evaluator_exceptions.evaluator_id > users.user_id
+Ref: evaluator_exceptions.approved_by > users.user_id
+Ref: stage_decisions.session_id > evaluation_sessions.session_id
+Ref: stage_decisions.decided_by > users.user_id
+Ref: stage_decisions.supersedes_decision_id > stage_decisions.decision_id
+Ref: stored_files.uploaded_by > users.user_id
+Ref: document_requirements.batch_milestone_id > batch_milestones.batch_milestone_id
+Ref: group_document_checklist.group_milestone_id > group_milestones.group_milestone_id
+Ref: group_document_checklist.document_requirement_id > document_requirements.document_requirement_id
+Ref: group_document_checklist.verified_by > users.user_id
+Ref: group_document_checklist.checklist_id - document_submissions.checklist_id
+Ref: submission_versions.submission_id > document_submissions.submission_id
+Ref: submission_versions.file_id > stored_files.file_id
+Ref: submission_versions.submitted_by > users.user_id
+Ref: document_reviews.submission_version_id > submission_versions.submission_version_id
+Ref: document_reviews.reviewer_id > users.user_id
+Ref: document_compliance_checks.submission_version_id > submission_versions.submission_version_id
+Ref: document_compliance_checks.evidence_file_id > stored_files.file_id
+Ref: document_compliance_checks.checked_by > users.user_id
+Ref: compliance_overrides.compliance_id > document_compliance_checks.compliance_id
+Ref: compliance_overrides.approved_by > users.user_id
+Ref: review_comments.review_id > document_reviews.review_id
+Ref: review_comments.evaluation_id > evaluations.evaluation_id
+Ref: revision_responses.comment_id > review_comments.comment_id
+Ref: revision_responses.submission_version_id > submission_versions.submission_version_id
+Ref: revision_responses.responded_by > users.user_id
+Ref: revision_responses.verified_by > users.user_id
+Ref: grading_schemes.approved_by > users.user_id
+Ref: scheme_phases.scheme_id > grading_schemes.scheme_id
+Ref: scheme_components.scheme_phase_id > scheme_phases.scheme_phase_id
+Ref: scheme_components.milestone_type_id > milestone_definitions.milestone_type_id
+Ref: grade_bands.scheme_phase_id > scheme_phases.scheme_phase_id
+Ref: rubrics.milestone_type_id > milestone_definitions.milestone_type_id
+Ref: rubrics.component_id > scheme_components.component_id
+Ref: rubric_criteria.rubric_id > rubrics.rubric_id
+Ref: rubric_performance_bands.criterion_id > rubric_criteria.criterion_id
+Ref: evaluations.session_id > evaluation_sessions.session_id
+Ref: evaluations.evaluator_id > users.user_id
+Ref: evaluations.membership_id > group_members.membership_id
+Ref: evaluations.signed_sheet_file_id > stored_files.file_id
+Ref: evaluation_scores.evaluation_id > evaluations.evaluation_id
+Ref: evaluation_scores.criterion_id > rubric_criteria.criterion_id
+Ref: supervisor_marks.registration_id > fyp_registrations.registration_id
+Ref: supervisor_marks.supervisor_assignment_id > supervisor_assignments.supervisor_assignment_id
+Ref: supervisor_marks.scheme_phase_id > scheme_phases.scheme_phase_id
+Ref: supervisor_marks.progress_report_id > supervisor_progress_reports.report_id
+Ref: grade_adjustments.registration_id > fyp_registrations.registration_id
+Ref: grade_adjustments.job_fair_participation_id > job_fair_participations.participation_id
+Ref: grade_adjustments.approved_by > users.user_id
+Ref: result_publications.batch_id > batches.batch_id
+Ref: result_publications.scheme_phase_id > scheme_phases.scheme_phase_id
+Ref: result_publications.released_by > users.user_id
+Ref: student_results.publication_id > result_publications.publication_id
+Ref: student_results.registration_id > fyp_registrations.registration_id
+Ref: supervisor_meetings.group_id > fyp_groups.group_id
+Ref: supervisor_meetings.supervisor_assignment_id > supervisor_assignments.supervisor_assignment_id
+Ref: supervisor_meetings.group_milestone_id > group_milestones.group_milestone_id
+Ref: supervisor_meetings.evidence_file_id > stored_files.file_id
+Ref: meeting_attendees.meeting_id > supervisor_meetings.meeting_id
+Ref: meeting_attendees.membership_id > group_members.membership_id
+Ref: supervisor_progress_reports.group_id > fyp_groups.group_id
+Ref: supervisor_progress_reports.supervisor_assignment_id > supervisor_assignments.supervisor_assignment_id
+Ref: supervisor_progress_reports.attachment_file_id > stored_files.file_id
+Ref: student_progress_reviews.membership_id > group_members.membership_id
+Ref: student_progress_reviews.meeting_id > supervisor_meetings.meeting_id
+Ref: student_progress_reviews.supervisor_assignment_id > supervisor_assignments.supervisor_assignment_id
+Ref: student_progress_reviews.evidence_file_id > stored_files.file_id
+Ref: student_task_allocations.membership_id > group_members.membership_id
+Ref: student_task_allocations.report_id > supervisor_progress_reports.report_id
+Ref: student_task_allocations.assigned_by > users.user_id
+Ref: student_warnings.membership_id > group_members.membership_id
+Ref: student_warnings.issued_by > users.user_id
+Ref: student_warnings.escalated_to > users.user_id
+Ref: similarity_rules.approved_by > users.user_id
+Ref: proposal_embeddings.proposal_version_id > proposal_versions.proposal_version_id
+Ref: similarity_check_runs.similarity_rule_id > similarity_rules.similarity_rule_id
+Ref: similarity_check_runs.requested_by > users.user_id
+Ref: similarity_check_runs.proposal_version_id > proposal_versions.proposal_version_id
+Ref: similarity_check_runs.scope_version_id > scope_versions.scope_version_id
+Ref: similarity_matches.run_id > similarity_check_runs.run_id
+Ref: similarity_matches.matched_proposal_version_id > proposal_versions.proposal_version_id
+Ref: similarity_overrides.match_id > similarity_matches.match_id
+Ref: similarity_overrides.approved_by > users.user_id
+Ref: feedback_templates.template_file_id > stored_files.file_id
+Ref: stage_feedback.group_milestone_id > group_milestones.group_milestone_id
+Ref: stage_feedback.decision_id > stage_decisions.decision_id
+Ref: stage_feedback.template_id > feedback_templates.template_id
+Ref: stage_feedback.word_file_id > stored_files.file_id
+Ref: stage_feedback.pdf_file_id > stored_files.file_id
+Ref: stage_feedback.generated_by > users.user_id
+Ref: stage_feedback.approved_by > users.user_id
+Ref: feedback_delivery_batches.email_template_id > feedback_templates.template_id
+Ref: feedback_delivery_batches.created_by > users.user_id
+Ref: feedback_delivery_batches.confirmed_by > users.user_id
+Ref: email_delivery_logs.delivery_batch_id > feedback_delivery_batches.delivery_batch_id
+Ref: email_delivery_logs.feedback_id > stage_feedback.feedback_id
+Ref: feedback_recipients.delivery_id > email_delivery_logs.delivery_id
+Ref: feedback_recipients.user_id > users.user_id
+Ref: notifications.recipient_id > users.user_id
+Ref: notifications.group_id > fyp_groups.group_id
+Ref: industry_messages.representative_id > industry_representatives.representative_id
+Ref: industry_messages.sender_id > users.user_id
+Ref: industry_messages.recipient_id > users.user_id
+Ref: industry_messages.idea_id > project_ideas.idea_id
+Ref: import_batches.batch_id > batches.batch_id
+Ref: import_batches.file_id > stored_files.file_id
+Ref: import_batches.uploaded_by > users.user_id
+Ref: audit_logs.actor_id > users.user_id
+Ref: knowledge_documents.file_id > stored_files.file_id
+Ref: knowledge_documents.proposal_version_id > proposal_versions.proposal_version_id
+Ref: knowledge_documents.approved_by > users.user_id
+Ref: knowledge_access_rules.knowledge_document_id > knowledge_documents.knowledge_document_id
+Ref: knowledge_access_rules.role_id > roles.role_id
+Ref: knowledge_access_rules.group_id > fyp_groups.group_id
+Ref: knowledge_access_rules.granted_by > users.user_id
+Ref: document_chunks.knowledge_document_id > knowledge_documents.knowledge_document_id
+Ref: document_processing_jobs.knowledge_document_id > knowledge_documents.knowledge_document_id
+Ref: document_processing_jobs.proposal_version_id > proposal_versions.proposal_version_id
+Ref: rag_query_logs.requested_by > users.user_id
+Ref: rag_retrieval_sources.query_id > rag_query_logs.query_id
+Ref: rag_retrieval_sources.chunk_id > document_chunks.chunk_id
+Ref: group_resource_requests.group_id > fyp_groups.group_id
+Ref: group_resource_requests.requested_by > users.user_id
+Ref: group_resource_requests.decided_by > users.user_id
+Ref: group_milestones.group_milestone_id - job_fair_participations.group_milestone_id
+Ref: job_fair_participations.readiness_decision_id > stage_decisions.decision_id
+Ref: job_fair_participations.confirmed_by > users.user_id
+Ref: evaluation_session_documents.session_id > evaluation_sessions.session_id
+Ref: evaluation_session_documents.submission_version_id > submission_versions.submission_version_id
