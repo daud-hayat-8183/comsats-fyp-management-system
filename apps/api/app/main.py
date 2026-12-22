@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.core.config import Settings, get_settings
+from app.core.deps import ensure_session_factory
 from app.core.errors import register_exception_handlers
 from app.core.middleware import CsrfProtectionMiddleware, SecurityHeadersAndCorrelationMiddleware
 from app.db.engine import (
@@ -61,12 +62,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings is not None:
         app.dependency_overrides[get_settings] = lambda: cfg
 
-    # Restrictive CORS configured from environment (plus staging Render demo subdomains when APP_ENV=staging)
+    # Restrictive CORS configured from environment (plus staging Vercel/Render demo subdomains)
     origins = [o.strip() for o in cfg.cors_allowed_origins.split(",") if o.strip()]
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
-        allow_origin_regex=r"^https://[a-z0-9-]+\.onrender\.com$" if cfg.app_env == "staging" else None,
+        allow_origin_regex=(
+            r"^https://[a-z0-9-]+\.(vercel\.app|onrender\.com)$"
+            if cfg.app_env == "staging"
+            else None
+        ),
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-CSRF-Token", "X-Correlation-ID", "Authorization"],
@@ -85,7 +90,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/ready", tags=["System"])
     async def readiness(request: Request) -> JSONResponse:
         try:
-            async with request.app.state.session_factory() as db:
+            factory = ensure_session_factory(request.app)
+            async with factory() as db:
                 await db.execute(text("SELECT 1"))
             return JSONResponse(status_code=status.HTTP_200_OK, content={"status": "ready"})
         except Exception:

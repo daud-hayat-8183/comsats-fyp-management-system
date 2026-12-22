@@ -1,0 +1,20 @@
+# Slim runtime requirements for Vercel Python Serverless (Root Directory: apps/api)
+# Keeps unzipped function bundle well under Vercel's 250 MB limit (~125 MB) by omitting
+# dev tools, Alembic CLI, Uvicorn, and optional S3 boto3 SDK (lazy-imported only when S3 is configured).
+fastapi>=0.115.6,<1.0
+sqlalchemy[asyncio]>=2.0.36,<3.0
+psycopg[binary]>=3.2.4,<4.0
+pgvector>=0.3.6,<1.0
+pydantic[email]>=2.10.0,<3.0
+pydantic-settings>=2.7.0,<3.0
+argon2-cffi>=23.1.0,<26.0
+PyJWT>=2.10.0,<3.0
+cryptography>=44.0.0,<47.0
+python-multipart>=0.0.20,<1.0
+filetype>=1.2.0,<2.0
+python-docx>=1.1.2,<2.0
+reportlab>=4.2.5,<5.0
+openpyxl>=3.1.5,<4.0
+google-genai>=1.0.0,<2.0
+httpx>=0.28.1,<1.0
+pypdf>=5.1.0,<6.0

@@ -55,9 +55,21 @@ class AuthenticatedActor:
         return permission_code in self.permissions
 
 
+def ensure_session_factory(app) -> object:
+    """Lazily initialize NullPool AsyncEngine/session_factory for serverless runtimes (e.g. Vercel)."""
+    if not hasattr(app.state, "session_factory") or app.state.session_factory is None:
+        from app.db.engine import create_runtime_async_engine, create_session_factory
+
+        cfg = getattr(app.state, "settings", None) or get_settings()
+        engine = create_runtime_async_engine(cfg)
+        app.state.engine = engine
+        app.state.session_factory = create_session_factory(engine)
+    return app.state.session_factory
+
+
 async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
     """Yield transactional AsyncSession from app.state.session_factory."""
-    factory = request.app.state.session_factory
+    factory = ensure_session_factory(request.app)
     async with factory() as session:
         try:
             yield session

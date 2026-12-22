@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
-
-import boto3
-from botocore.config import Config as BotoConfig
 
 from app.core.config import Settings
 
@@ -51,6 +50,9 @@ class S3CompatibleStorageProvider:
             raise RuntimeError("S3 storage endpoint URL and bucket must be configured.")
         if not settings.storage_access_key_id or not settings.storage_secret_access_key:
             raise RuntimeError("S3 storage access credentials must be configured.")
+
+        import boto3
+        from botocore.config import Config as BotoConfig
 
         self.provider_name = settings.storage_provider
         self.bucket_name = settings.storage_bucket
@@ -120,7 +122,15 @@ class LocalPrivateVaultProvider:
     def __init__(self, settings: Settings, root_dir: Path | None = None) -> None:
         self.provider_name = settings.storage_provider
         self.bucket_name = settings.storage_bucket or "local-private-vault"
-        self._root = (root_dir or (Path.cwd() / "local_storage")).resolve()
+        if root_dir is not None:
+            resolved_root = root_dir
+        elif os.environ.get("STORAGE_LOCAL_ROOT"):
+            resolved_root = Path(os.environ["STORAGE_LOCAL_ROOT"])
+        elif os.environ.get("VERCEL"):
+            resolved_root = Path(tempfile.gettempdir()) / "comsats_fyp_storage"
+        else:
+            resolved_root = Path.cwd() / "local_storage"
+        self._root = resolved_root.resolve()
         self._root.mkdir(parents=True, exist_ok=True)
         secret = (
             settings.auth_cookie_secret.get_secret_value()
