@@ -35,6 +35,7 @@ build/
 # Node.js / Next.js dependencies & build outputs
 node_modules/
 .next/
+.vercel/
 out/
 .turbo/
 npm-debug.log*

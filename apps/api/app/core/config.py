@@ -101,7 +101,13 @@ class Settings(BaseSettings):
     def _normalize_jwt_private_key(cls, value: SecretStr | None) -> SecretStr | None:
         if value is None:
             return None
-        cleaned = value.get_secret_value().replace("\\n", "\n").strip()
+        cleaned = (
+            value.get_secret_value()
+            .replace("\\r\\n", "\n")
+            .replace("\\n", "\n")
+            .replace("\r", "")
+            .strip()
+        )
         return SecretStr(cleaned) if cleaned else None
 
     @field_validator("auth_jwt_public_key")
@@ -109,7 +115,12 @@ class Settings(BaseSettings):
     def _normalize_jwt_public_key(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        cleaned = value.replace("\\n", "\n").strip()
+        cleaned = (
+            value.replace("\\r\\n", "\n")
+            .replace("\\n", "\n")
+            .replace("\r", "")
+            .strip()
+        )
         return cleaned or None
 
     @field_validator("database_pooled_url", "database_direct_url", "test_database_url", "test_database_direct_url")
