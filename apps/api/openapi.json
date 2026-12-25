@@ -6,6 +6,31 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Root",
+        "operationId": "root__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Root  Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -1570,6 +1595,70 @@
         }
       }
     },
+    "/api/v1/groups/eligible-students": {
+      "get": {
+        "tags": [
+          "Groups & Supervision"
+        ],
+        "summary": "Search Eligible Students",
+        "description": "Privacy-safe search of registered students by reg no, name, or mobile for teammate invitations.\n\nNever leaks private email addresses or phone numbers to peer students.",
+        "operationId": "search_eligible_students_api_v1_groups_eligible_students_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Search Eligible Students Api V1 Groups Eligible Students Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/groups/{group_id}": {
       "get": {
         "tags": [
@@ -1676,7 +1765,7 @@
           "Groups & Supervision"
         ],
         "summary": "Finalize Group",
-        "description": "Finalize group (PostgreSQL trigger enforces policy min 2..max 4 active members).",
+        "description": "Approve/Finalize draft group (PostgreSQL trigger enforces policy min 2..max 4 active members).",
         "operationId": "finalize_group_api_v1_groups__group_id__finalize_post",
         "parameters": [
           {
@@ -1699,6 +1788,62 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Finalize Group Api V1 Groups  Group Id  Finalize Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/groups/{group_id}/reject": {
+      "post": {
+        "tags": [
+          "Groups & Supervision"
+        ],
+        "summary": "Reject Draft Group",
+        "description": "Coordinator rejection of a draft FYP group (dissolves draft & releases member locks cleanly).",
+        "operationId": "reject_draft_group_api_v1_groups__group_id__reject_post",
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Group Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectGroupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Reject Draft Group Api V1 Groups  Group Id  Reject Post"
                 }
               }
             }
@@ -5016,7 +5161,7 @@
           "Feedback, Notifications & Reports"
         ],
         "summary": "Dashboard Analytics",
-        "description": "Compute live role-scoped PostgreSQL dashboard analytics (zero hardcoded stats).",
+        "description": "Compute live role-scoped PostgreSQL dashboard analytics & chart datasets (zero hardcoded stats).",
         "operationId": "dashboard_analytics_api_v1_reports_analytics_get",
         "responses": {
           "200": {
@@ -5497,7 +5642,7 @@
         "properties": {
           "check_type": {
             "type": "string",
-            "pattern": "^(turnitin|handbook_format|checklist|other)$",
+            "pattern": "^(turnitin|handbook)$",
             "title": "Check Type"
           },
           "check_code": {
@@ -5510,7 +5655,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^(passed|failed|waived)$"
+                "pattern": "^(pass|fail|overridden)$"
               },
               {
                 "type": "null"
@@ -6761,12 +6906,12 @@
         "properties": {
           "review_capacity": {
             "type": "string",
-            "pattern": "^(supervisor|coordinator|evaluator)$",
+            "pattern": "^(supervisor|coordinator|committee)$",
             "title": "Review Capacity"
           },
           "review_status": {
             "type": "string",
-            "pattern": "^(approved|revision_required|rejected)$",
+            "pattern": "^(pending|approved|changes_requested|rejected)$",
             "title": "Review Status"
           },
           "comments": {
@@ -6822,7 +6967,9 @@
         "properties": {
           "email": {
             "type": "string",
-            "format": "email",
+            "maxLength": 255,
+            "minLength": 5,
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
             "title": "Email"
           }
         },
@@ -6997,7 +7144,9 @@
           },
           "email": {
             "type": "string",
-            "format": "email",
+            "maxLength": 255,
+            "minLength": 5,
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
             "title": "Email"
           },
           "mobile": {
@@ -7108,7 +7257,7 @@
           },
           "source_type": {
             "type": "string",
-            "pattern": "^(handbook|policy|template|archived_proposal|faq)$",
+            "pattern": "^(handbook|rubric|template|policy|proposal_metadata)$",
             "title": "Source Type"
           },
           "source_reference": {
@@ -7119,9 +7268,9 @@
           },
           "visibility": {
             "type": "string",
-            "pattern": "^(public_portal|restricted)$",
+            "pattern": "^(restricted|role_scoped|group_scoped)$",
             "title": "Visibility",
-            "default": "restricted"
+            "default": "role_scoped"
           },
           "file_id": {
             "anyOf": [
@@ -7198,7 +7347,9 @@
         "properties": {
           "email": {
             "type": "string",
-            "format": "email",
+            "maxLength": 255,
+            "minLength": 5,
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
             "title": "Email"
           },
           "password": {
@@ -7370,6 +7521,22 @@
         ],
         "title": "RecordStageDecisionRequest"
       },
+      "RejectGroupRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 3,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "RejectGroupRequest"
+      },
       "RequirementCreateRequest": {
         "properties": {
           "batch_milestone_id": {
@@ -7525,7 +7692,7 @@
         "properties": {
           "decision": {
             "type": "string",
-            "pattern": "^(allow_reuse|keep_blocked)$",
+            "pattern": "^(allow_reuse|reject_reuse)$",
             "title": "Decision"
           },
           "reason": {
@@ -7907,7 +8074,7 @@
           },
           "template_kind": {
             "type": "string",
-            "pattern": "^(word_doc|email)$",
+            "pattern": "^(feedback_doc|email)$",
             "title": "Template Kind"
           },
           "version": {

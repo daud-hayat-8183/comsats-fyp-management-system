@@ -152,6 +152,28 @@ export const ROLE_LABELS: Record<string, string> = {
   technical_admin: "Technical Admin",
 };
 
+export type RoleWorkspace =
+  | "coordinator"
+  | "tech_admin"
+  | "supervisor"
+  | "evaluator"
+  | "industry"
+  | "student";
+
+export function resolveRoleWorkspace(roles: string[] | undefined | null): RoleWorkspace {
+  const set = new Set(roles || []);
+  if (set.has("fyp_coordinator") || set.has("hod_committee_approver")) return "coordinator";
+  if (set.has("technical_admin")) return "tech_admin";
+  if (set.has("supervisor")) return "supervisor";
+  if (set.has("faculty_evaluator") || set.has("industry_evaluator")) return "evaluator";
+  if (set.has("industry_partner")) return "industry";
+  return "student";
+}
+
+export function getDefaultRouteForRoles(roles: string[] | undefined | null): string {
+  return resolveRoleWorkspace(roles) === "tech_admin" ? "/admin" : "/dashboard";
+}
+
 export function unwrapList<T>(res: T[] | { items?: T[] } | null | undefined): T[] {
   if (!res) return [];
   if (Array.isArray(res)) return res;

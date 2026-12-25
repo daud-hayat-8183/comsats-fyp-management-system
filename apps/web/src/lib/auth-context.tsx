@@ -6,7 +6,7 @@ import { ActorProfile, ApiError, apiRequest } from "./api";
 interface AuthContextValue {
   user: ActorProfile | null;
   loading: boolean;
-  refreshUser: () => Promise<void>;
+  refreshUser: () => Promise<ActorProfile | null>;
   logout: () => Promise<void>;
   hasPermission: (perm: string) => boolean;
   hasRole: (role: string) => boolean;
@@ -19,16 +19,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<ActorProfile | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const refreshUser = useCallback(async () => {
+  const refreshUser = useCallback(async (): Promise<ActorProfile | null> => {
     try {
       const profile = await apiRequest<ActorProfile>("/api/v1/auth/me", { skipRefresh: true });
       setUser(profile);
+      return profile;
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setUser(null);
       } else {
         setUser(null);
       }
+      return null;
     } finally {
       setLoading(false);
     }

@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import record_audit
@@ -49,6 +49,10 @@ class CreateGroupRequest(StrictModel):
 class AddGroupMemberRequest(StrictModel):
     student_id: uuid.UUID
     approve_immediately: bool = False
+
+
+class RejectGroupRequest(StrictModel):
+    reason: str = Field(min_length=3, max_length=500)
 
 
 class AssignSupervisorRequest(StrictModel):
@@ -200,6 +204,70 @@ async def list_groups(
     return {"items": items}
 
 
+@router.get("/eligible-students")
+async def search_eligible_students(
+    q: str | None = None,
+    limit: int = Query(default=20, ge=1, le=50),
+    actor: AuthenticatedActor = Depends(require_permission("groups:write")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Privacy-safe search of registered students by reg no, name, or mobile for teammate invitations.
+
+    Never leaks private email addresses or phone numbers to peer students.
+    """
+    active_member_student_ids = set(
+        (
+            await db.execute(
+                select(GroupMember.student_id)
+                .join(FypGroup, FypGroup.group_id == GroupMember.group_id)
+                .where(
+                    GroupMember.status.in_(("approved", "invited", "pending")),
+                    GroupMember.left_at.is_(None),
+                    FypGroup.status != "dissolved",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    stmt = (
+        select(Student, User)
+        .join(User, User.user_id == Student.user_id)
+        .where(
+            Student.status == "active",
+            User.account_status.in_(("active", "pending_verification")),
+        )
+        .order_by(Student.registration_no.asc())
+    )
+    if actor.student_id is not None:
+        stmt = stmt.where(Student.student_id != actor.student_id)
+
+    if q and q.strip():
+        pat = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Student.registration_no.ilike(pat),
+                User.full_name.ilike(pat),
+                User.mobile.ilike(pat),
+            )
+        )
+
+    rows = (await db.execute(stmt.limit(limit))).all()
+    items = [
+        {
+            "student_id": str(st.student_id),
+            "full_name": u.full_name,
+            "registration_no": st.registration_no,
+            "batch_id": str(st.batch_id),
+            "already_in_group": st.student_id in active_member_student_ids,
+        }
+        for st, u in rows
+    ]
+    items.sort(key=lambda item: (item["already_in_group"], item["registration_no"]))
+    return {"items": items}
+
+
 @router.get("/{group_id}")
 async def get_group_detail(
     group_id: uuid.UUID,
@@ -299,14 +367,36 @@ async def add_group_member(
             code="group_finalized",
         )
     now = datetime.now(UTC)
-    approved = payload.approve_immediately and actor.has_permission("groups:admin")
+    existing_active = (
+        await db.execute(
+            select(GroupMember)
+            .join(FypGroup, FypGroup.group_id == GroupMember.group_id)
+            .where(
+                GroupMember.student_id == payload.student_id,
+                GroupMember.left_at.is_(None),
+                GroupMember.status.in_(("approved", "invited", "pending")),
+                FypGroup.status != "dissolved",
+            )
+        )
+    ).scalar_one_or_none()
+    if existing_active is not None:
+        raise AppError(
+            "Student is already assigned or invited to an active/draft FYP group.",
+            status_code=409,
+            code="student_already_grouped",
+        )
+
+    # In draft groups, added teammates join the proposed roster cleanly so 2-4 member finalization works seamlessly
+    approved = (g.status == "draft") or (
+        payload.approve_immediately and actor.has_permission("groups:admin")
+    )
     gm = GroupMember(
         group_id=group_id,
         student_id=payload.student_id,
         status="approved" if approved else "invited",
         invited_at=now,
         joined_at=now if approved else None,
-        approved_by=actor.user_id if approved else None,
+        approved_by=actor.user_id if actor.has_permission("groups:admin") and approved else None,
     )
     db.add(gm)
     await db.flush()
@@ -330,12 +420,28 @@ async def finalize_group(
     actor: AuthenticatedActor = Depends(require_permission("groups:admin")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Finalize group (PostgreSQL trigger enforces policy min 2..max 4 active members)."""
+    """Approve/Finalize draft group (PostgreSQL trigger enforces policy min 2..max 4 active members)."""
     g = await db.get(FypGroup, group_id)
     if g is None:
         raise AppError("Group not found.", status_code=404, code="not_found")
-    g.status = "finalized"
-    g.finalized_at = datetime.now(UTC)
+    now = datetime.now(UTC)
+    pending_members = (
+        await db.execute(
+            select(GroupMember).where(
+                GroupMember.group_id == group_id,
+                GroupMember.left_at.is_(None),
+                GroupMember.status.in_(("invited", "pending")),
+            )
+        )
+    ).scalars().all()
+    for pm in pending_members:
+        pm.status = "approved"
+        pm.joined_at = pm.joined_at or now
+        pm.approved_by = actor.user_id
+    await db.flush()
+
+    g.status = "active"
+    g.finalized_at = now
     await db.flush()
     await record_audit(
         db,
@@ -343,11 +449,59 @@ async def finalize_group(
         action="groups.finalized",
         entity_type="fyp_groups",
         entity_key=str(group_id),
-        new_value={"status": "finalized"},
+        new_value={"status": g.status},
         correlation_id=getattr(request.state, "correlation_id", None),
     )
     await db.commit()
     return {"group_id": str(g.group_id), "status": g.status, "finalized_at": g.finalized_at.isoformat()}
+
+
+@router.post("/{group_id}/reject")
+async def reject_draft_group(
+    group_id: uuid.UUID,
+    payload: RejectGroupRequest,
+    request: Request,
+    actor: AuthenticatedActor = Depends(require_permission("groups:admin")),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Coordinator rejection of a draft FYP group (dissolves draft & releases member locks cleanly)."""
+    g = await db.get(FypGroup, group_id)
+    if g is None:
+        raise AppError("Group not found.", status_code=404, code="not_found")
+    if g.status != "draft":
+        raise AppError(
+            "Only draft groups awaiting approval can be rejected directly.",
+            status_code=409,
+            code="group_not_draft",
+        )
+    now = datetime.now(UTC)
+    active_members = (
+        await db.execute(
+            select(GroupMember).where(
+                GroupMember.group_id == group_id,
+                GroupMember.left_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    for gm in active_members:
+        gm.status = "removed"
+        if gm.joined_at is not None:
+            gm.left_at = max(now, gm.joined_at)
+
+    g.status = "dissolved"
+    await db.flush()
+    await record_audit(
+        db,
+        actor_id=actor.user_id,
+        action="groups.rejected",
+        entity_type="fyp_groups",
+        entity_key=str(group_id),
+        new_value={"status": "dissolved", "reason": payload.reason.strip()},
+        reason=payload.reason.strip(),
+        correlation_id=getattr(request.state, "correlation_id", None),
+    )
+    await db.commit()
+    return {"group_id": str(g.group_id), "status": g.status, "reason": payload.reason.strip()}
 
 
 @router.post("/{group_id}/supervisors", status_code=status.HTTP_201_CREATED)

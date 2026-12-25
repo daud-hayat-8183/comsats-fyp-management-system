@@ -152,7 +152,7 @@ from app.db.models.m11_rag import (
 from app.db.safety import assert_non_production_target
 
 # Local synthetic demonstration password ONLY (never for production!)
-DEMO_SYNTHETIC_PASSWORD = "DemoUser#2026!"
+DEMO_SYNTHETIC_PASSWORD = "DemoUser#2026!"  # noqa: S105
 
 SYNTHETIC_DEMO_ACCOUNTS: list[tuple[str, str, list[str]]] = [
     ("coordinator@demo.comsats.local", "Dr. Nadia Coordinator (Demo)", [ROLE_COORDINATOR]),
@@ -248,7 +248,7 @@ async def seed_all(db: AsyncSession) -> dict[str, int]:
     # 2. Synthetic Users, Argon2id Credentials & Role Assignments
     pw_hash = hash_password(DEMO_SYNTHETIC_PASSWORD)
     users_by_email: dict[str, User] = {}
-    for email, full_name, role_codes in SYNTHETIC_DEMO_ACCOUNTS:
+    for email, full_name, _role_codes in SYNTHETIC_DEMO_ACCOUNTS:
         user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
         if user is None:
             user = User(

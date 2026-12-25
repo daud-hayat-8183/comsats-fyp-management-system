@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import text
 
 from app.core.config import Settings, get_settings
@@ -82,7 +82,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Structured RFC 7807 error handlers (never leak stack traces or secrets)
     register_exception_handlers(app)
 
-    # Health & Readiness endpoints (zero infrastructure/credential disclosure)
+    # Friendly Root & Docs Redirect + Health & Readiness endpoints (zero infrastructure disclosure)
+    @app.get("/", tags=["System"])
+    async def root() -> dict[str, str]:
+        return {
+            "service": "comsats-fyp-api",
+            "status": "ok",
+            "docs": "/docs",
+            "health": "/api/v1/health",
+        }
+
+    if cfg.app_env != "production":
+
+        @app.get("/docs", include_in_schema=False)
+        async def docs_redirect() -> RedirectResponse:
+            return RedirectResponse(url="/api/docs")
+
     @app.get("/api/v1/health", tags=["System"])
     async def health() -> dict[str, str]:
         return {"status": "ok", "service": "comsats-fyp-api"}

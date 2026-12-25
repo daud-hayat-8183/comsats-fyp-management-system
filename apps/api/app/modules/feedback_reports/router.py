@@ -22,21 +22,50 @@ from app.core.deps import (
     require_permission,
 )
 from app.core.errors import AppError
-from app.core.rbac import ROLE_COORDINATOR, ROLE_HOD_COMMITTEE
+from app.core.rbac import (
+    ROLE_COORDINATOR,
+    ROLE_FACULTY_EVALUATOR,
+    ROLE_HOD_COMMITTEE,
+    ROLE_INDUSTRY_EVALUATOR,
+    ROLE_INDUSTRY_PARTNER,
+    ROLE_SUPERVISOR,
+    ROLE_TECH_ADMIN,
+)
 from app.db.models.m01_identity import FacultyProfile, User
-from app.db.models.m02_academic import Batch, FypRegistration, Student
-from app.db.models.m03_groups import FypGroup, GroupMember, SupervisorAssignment
-from app.db.models.m04_proposals import ProjectIdea, Proposal
+from app.db.models.m02_academic import (
+    AcademicPolicy,
+    Batch,
+    EligibilityCheck,
+    FypRegistration,
+    Student,
+)
+from app.db.models.m03_groups import (
+    FypGroup,
+    GroupChangeRequest,
+    GroupMember,
+    SupervisorAssignment,
+)
+from app.db.models.m04_proposals import (
+    IdeaAllocation,
+    ProjectIdea,
+    Proposal,
+    ProposalVersion,
+)
 from app.db.models.m05_milestones import (
+    BatchMilestone,
     EvaluationSession,
     GroupMilestone,
+    GroupPanelAssignment,
+    PanelMember,
     StageDecision,
 )
 from app.db.models.m06_documents import ReviewComment, StoredFile
-from app.db.models.m07_grading import Evaluation, ResultPublication, StudentResult
-from app.db.models.m08_progress import StudentWarning
+from app.db.models.m07_grading import Evaluation, ResultPublication, Rubric, StudentResult
+from app.db.models.m08_progress import StudentWarning, SupervisorProgressReport
 from app.db.models.m09_similarity import SimilarityCheckRun, SimilarityMatch
 from app.db.models.m10_feedback_audit import (
+    AuditLog,
+    BackgroundJob,
     EmailDeliveryLog,
     FeedbackDeliveryBatch,
     FeedbackRecipient,
@@ -637,118 +666,862 @@ async def dashboard_analytics(
     actor: AuthenticatedActor = Depends(require_permission("profile:self:read")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Compute live role-scoped PostgreSQL dashboard analytics (zero hardcoded stats)."""
-    unread_notifs = (
-        await db.execute(
-            select(func.count(Notification.notification_id)).where(
-                Notification.recipient_id == actor.user_id,
-                Notification.status == "unread",
+    """Compute live role-scoped PostgreSQL dashboard analytics & chart datasets (zero hardcoded stats)."""
+    now = datetime.now(UTC)
+    unread_notifs = int(
+        (
+            await db.execute(
+                select(func.count(Notification.notification_id)).where(
+                    Notification.recipient_id == actor.user_id,
+                    Notification.status == "unread",
+                )
             )
-        )
-    ).scalar_one()
+        ).scalar_one()
+    )
 
+    active_policy = (
+        await db.execute(
+            select(AcademicPolicy)
+            .where(AcademicPolicy.status.in_(("active", "approved")))
+            .order_by(AcademicPolicy.approved_at.desc().nullslast())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    target_pct = float(active_policy.fyp1_expected_pct) if active_policy else 45.0
+    max_sup_cap = int(active_policy.supervisor_capacity) if active_policy else 4
+
+    # ------------------------------------------------------------------
+    # 1. COORDINATOR / HoD WORKSPACE
+    # ------------------------------------------------------------------
     if actor.has_any_role(ROLE_COORDINATOR, ROLE_HOD_COMMITTEE):
-        groups_total = (await db.execute(select(func.count(FypGroup.group_id)))).scalar_one()
-        regs_approved = (
-            await db.execute(
-                select(func.count(FypRegistration.registration_id)).where(
-                    FypRegistration.status == "approved"
+        all_groups = (
+            await db.execute(select(FypGroup).order_by(FypGroup.group_code.asc()))
+        ).scalars().all()
+        total_groups = len(all_groups)
+        active_groups = sum(1 for g in all_groups if g.status in ("active", "finalized"))
+        draft_groups_cnt = sum(1 for g in all_groups if g.status == "draft")
+
+        total_students = int(
+            (
+                await db.execute(
+                    select(func.count(Student.student_id)).where(Student.status == "active")
                 )
-            )
-        ).scalar_one()
-        regs_pending = (
-            await db.execute(
-                select(func.count(FypRegistration.registration_id)).where(
-                    FypRegistration.status.in_(("submitted", "under_review"))
+            ).scalar_one()
+        )
+        total_supervisors = int(
+            (
+                await db.execute(
+                    select(func.count(FacultyProfile.faculty_id)).where(
+                        FacultyProfile.is_active.is_(True)
+                    )
                 )
+            ).scalar_one()
+        )
+        regs_approved = int(
+            (
+                await db.execute(
+                    select(func.count(FypRegistration.registration_id)).where(
+                        FypRegistration.status == "approved"
+                    )
+                )
+            ).scalar_one()
+        )
+        regs_pending = int(
+            (
+                await db.execute(
+                    select(func.count(FypRegistration.registration_id)).where(
+                        FypRegistration.status.in_(("submitted", "under_review"))
+                    )
+                )
+            ).scalar_one()
+        )
+        ideas_approved = int(
+            (
+                await db.execute(
+                    select(func.count(ProjectIdea.idea_id)).where(ProjectIdea.status == "approved")
+                )
+            ).scalar_one()
+        )
+        ideas_pending = int(
+            (
+                await db.execute(
+                    select(func.count(ProjectIdea.idea_id)).where(ProjectIdea.status == "submitted")
+                )
+            ).scalar_one()
+        )
+        proposals_live = int(
+            (
+                await db.execute(
+                    select(func.count(Proposal.proposal_id)).where(Proposal.origin == "live")
+                )
+            ).scalar_one()
+        )
+        proposals_archived = int(
+            (
+                await db.execute(
+                    select(func.count(Proposal.proposal_id)).where(Proposal.origin == "imported")
+                )
+            ).scalar_one()
+        )
+        evals_locked = int(
+            (
+                await db.execute(
+                    select(func.count(Evaluation.evaluation_id)).where(
+                        Evaluation.locked_at.is_not(None)
+                    )
+                )
+            ).scalar_one()
+        )
+        evals_submitted = int(
+            (
+                await db.execute(
+                    select(func.count(Evaluation.evaluation_id)).where(
+                        Evaluation.status.in_(("submitted", "locked"))
+                    )
+                )
+            ).scalar_one()
+        )
+        evals_total = int((await db.execute(select(func.count(Evaluation.evaluation_id)))).scalar_one())
+        sessions_scheduled = int(
+            (
+                await db.execute(
+                    select(func.count(EvaluationSession.session_id)).where(
+                        EvaluationSession.status == "scheduled"
+                    )
+                )
+            ).scalar_one()
+        )
+        sessions_completed = int(
+            (
+                await db.execute(
+                    select(func.count(EvaluationSession.session_id)).where(
+                        EvaluationSession.status == "completed"
+                    )
+                )
+            ).scalar_one()
+        )
+        sim_flagged = int(
+            (
+                await db.execute(
+                    select(func.count(SimilarityMatch.match_id)).where(
+                        SimilarityMatch.flagged.is_(True)
+                    )
+                )
+            ).scalar_one()
+        )
+        pending_cr_cnt = int(
+            (
+                await db.execute(
+                    select(func.count(GroupChangeRequest.request_id)).where(
+                        GroupChangeRequest.status.in_(("submitted", "under_review"))
+                    )
+                )
+            ).scalar_one()
+        )
+        warnings_total = int(
+            (await db.execute(select(func.count(StudentWarning.warning_id)))).scalar_one()
+        )
+
+        # Groups by status
+        status_order = ("active", "finalized", "draft", "completed", "dissolved")
+        status_counts: dict[str, int] = {s: 0 for s in status_order}
+        for g in all_groups:
+            status_counts[g.status] = status_counts.get(g.status, 0) + 1
+        groups_by_status = [
+            {"status": s, "count": cnt}
+            for s, cnt in status_counts.items()
+            if cnt > 0 or s in ("active", "draft")
+        ]
+
+        # Per-group progress comparison & draft group queue
+        groups_progress_comparison: list[dict] = []
+        draft_groups_queue: list[dict] = []
+        for g in all_groups:
+            if g.status == "dissolved":
+                continue
+            m_rows = (
+                await db.execute(
+                    select(GroupMember, Student, User)
+                    .join(Student, Student.student_id == GroupMember.student_id)
+                    .join(User, User.user_id == Student.user_id)
+                    .where(GroupMember.group_id == g.group_id, GroupMember.left_at.is_(None))
+                    .order_by(Student.registration_no.asc())
+                )
+            ).all()
+            sup_name_row = (
+                await db.execute(
+                    select(User.full_name)
+                    .join(FacultyProfile, FacultyProfile.user_id == User.user_id)
+                    .join(
+                        SupervisorAssignment,
+                        SupervisorAssignment.faculty_id == FacultyProfile.faculty_id,
+                    )
+                    .where(
+                        SupervisorAssignment.group_id == g.group_id,
+                        SupervisorAssignment.status == "active",
+                        SupervisorAssignment.ended_at.is_(None),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            latest_rep = (
+                await db.execute(
+                    select(SupervisorProgressReport)
+                    .where(SupervisorProgressReport.group_id == g.group_id)
+                    .order_by(
+                        SupervisorProgressReport.period_end.desc(),
+                        SupervisorProgressReport.created_at.desc(),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+
+            groups_progress_comparison.append(
+                {
+                    "group_id": str(g.group_id),
+                    "group_code": g.group_code,
+                    "title": g.group_title,
+                    "status": g.status,
+                    "supervisor_name": sup_name_row or "Unassigned",
+                    "member_count": len(m_rows),
+                    "latest_implementation_pct": float(latest_rep.implementation_pct)
+                    if latest_rep
+                    else 0.0,
+                    "iterations_completed": int(latest_rep.iterations_completed)
+                    if latest_rep
+                    else 0,
+                }
             )
-        ).scalar_one()
-        ideas_approved = (
+            if g.status == "draft":
+                draft_groups_queue.append(
+                    {
+                        "group_id": str(g.group_id),
+                        "group_code": g.group_code,
+                        "group_title": g.group_title,
+                        "member_count": len(m_rows),
+                        "members": [
+                            {
+                                "full_name": u.full_name,
+                                "registration_no": st.registration_no,
+                                "status": gm.status,
+                            }
+                            for gm, st, u in m_rows
+                        ],
+                    }
+                )
+
+        # Actionable pending queues for Coordinator
+        pending_reg_rows = (
             await db.execute(
-                select(func.count(ProjectIdea.idea_id)).where(ProjectIdea.status == "approved")
+                select(FypRegistration, Student, User, FypGroup.group_code)
+                .join(Student, Student.student_id == FypRegistration.student_id)
+                .join(User, User.user_id == Student.user_id)
+                .outerjoin(FypGroup, FypGroup.group_id == FypRegistration.group_id)
+                .where(FypRegistration.status.in_(("submitted", "under_review")))
+                .order_by(FypRegistration.submitted_at.desc().nullslast())
+                .limit(15)
             )
-        ).scalar_one()
-        proposals_live = (
+        ).all()
+        pending_registrations_list = []
+        for reg, st, u, gcode in pending_reg_rows:
+            ec = (
+                await db.execute(
+                    select(EligibilityCheck)
+                    .where(EligibilityCheck.registration_id == reg.registration_id)
+                    .order_by(EligibilityCheck.calculated_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            pending_registrations_list.append(
+                {
+                    "registration_id": str(reg.registration_id),
+                    "student_name": u.full_name,
+                    "registration_no": st.registration_no,
+                    "phase": reg.phase,
+                    "group_code": gcode or "Unassigned",
+                    "earned_credits": float(ec.earned_credits) if ec else None,
+                    "eligibility_status": ec.status if ec else "pending",
+                }
+            )
+
+        flagged_rows = (
             await db.execute(
-                select(func.count(Proposal.proposal_id)).where(Proposal.origin == "live")
+                select(SimilarityMatch, SimilarityCheckRun, ProposalVersion, Proposal, FypGroup)
+                .join(SimilarityCheckRun, SimilarityCheckRun.run_id == SimilarityMatch.run_id)
+                .join(
+                    ProposalVersion,
+                    ProposalVersion.proposal_version_id == SimilarityCheckRun.proposal_version_id,
+                )
+                .join(Proposal, Proposal.proposal_id == ProposalVersion.proposal_id)
+                .outerjoin(FypGroup, FypGroup.group_id == Proposal.group_id)
+                .where(SimilarityMatch.flagged.is_(True))
+                .order_by(SimilarityMatch.similarity_pct.desc())
+                .limit(10)
             )
-        ).scalar_one()
-        proposals_archived = (
+        ).all()
+        flagged_similarity_list = [
+            {
+                "match_id": str(sm.match_id),
+                "group_code": grp.group_code if grp else "Archive",
+                "proposal_title": pv.title,
+                "similarity_pct": float(sm.similarity_pct),
+            }
+            for sm, _sr, pv, _p, grp in flagged_rows
+        ]
+
+        pending_idea_rows = (
             await db.execute(
-                select(func.count(Proposal.proposal_id)).where(Proposal.origin == "imported")
+                select(ProjectIdea)
+                .where(ProjectIdea.status == "submitted")
+                .order_by(ProjectIdea.created_at.desc())
+                .limit(10)
             )
-        ).scalar_one()
-        evals_locked = (
+        ).scalars().all()
+        pending_ideas_list = [
+            {
+                "idea_id": str(idea.idea_id),
+                "title": idea.title,
+                "difficulty_level": idea.difficulty_level,
+            }
+            for idea in pending_idea_rows
+        ]
+
+        pending_cr_rows = (
             await db.execute(
-                select(func.count(Evaluation.evaluation_id)).where(Evaluation.locked_at.is_not(None))
+                select(GroupChangeRequest, FypGroup.group_code)
+                .join(FypGroup, FypGroup.group_id == GroupChangeRequest.group_id)
+                .where(GroupChangeRequest.status.in_(("submitted", "under_review")))
+                .order_by(GroupChangeRequest.submitted_at.desc())
+                .limit(10)
             )
-        ).scalar_one()
-        evals_total = (await db.execute(select(func.count(Evaluation.evaluation_id)))).scalar_one()
-        sim_flagged = (
-            await db.execute(
-                select(func.count(SimilarityMatch.match_id)).where(SimilarityMatch.flagged.is_(True))
-            )
-        ).scalar_one()
-        warnings_total = (
-            await db.execute(select(func.count(StudentWarning.warning_id)))
-        ).scalar_one()
+        ).all()
+        pending_cr_list = [
+            {
+                "request_id": str(cr.request_id),
+                "group_code": gcode,
+                "request_type": cr.request_type,
+                "reason": cr.reason,
+            }
+            for cr, gcode in pending_cr_rows
+        ]
+
         return {
             "scope": "institutional",
-            "unread_notifications": int(unread_notifs),
+            "role_view": "coordinator",
+            "unread_notifications": unread_notifs,
+            "target_pct": target_pct,
+            "kpis": {
+                "total_groups": total_groups,
+                "active_groups": active_groups,
+                "draft_groups": draft_groups_cnt,
+                "total_students": total_students,
+                "total_supervisors": total_supervisors,
+                "pending_registrations": regs_pending,
+                "pending_ideas": ideas_pending,
+                "flagged_similarity": sim_flagged,
+                "pending_change_requests": pending_cr_cnt,
+            },
+            "groups_by_status": groups_by_status,
+            "groups_progress_comparison": groups_progress_comparison,
+            "evaluation_pipeline": [
+                {"stage": "Scheduled", "count": sessions_scheduled},
+                {"stage": "Completed", "count": sessions_completed},
+                {"stage": "Submitted", "count": evals_submitted},
+                {"stage": "Locked", "count": evals_locked},
+            ],
+            "pending_approvals": {
+                "draft_groups": draft_groups_queue,
+                "pending_registrations": pending_registrations_list,
+                "flagged_similarity": flagged_similarity_list,
+                "pending_ideas": pending_ideas_list,
+                "pending_change_requests": pending_cr_list,
+            },
             "metrics": {
-                "groups_total": int(groups_total),
-                "registrations_approved": int(regs_approved),
-                "registrations_pending": int(regs_pending),
-                "ideas_approved": int(ideas_approved),
-                "proposals_live": int(proposals_live),
-                "proposals_archived": int(proposals_archived),
-                "evaluations_locked": int(evals_locked),
-                "evaluations_total": int(evals_total),
-                "similarity_flagged_matches": int(sim_flagged),
-                "progress_warnings": int(warnings_total),
+                "groups_total": total_groups,
+                "registrations_approved": regs_approved,
+                "registrations_pending": regs_pending,
+                "ideas_approved": ideas_approved,
+                "proposals_live": proposals_live,
+                "proposals_archived": proposals_archived,
+                "evaluations_locked": evals_locked,
+                "evaluations_total": evals_total,
+                "similarity_flagged_matches": sim_flagged,
+                "progress_warnings": warnings_total,
             },
         }
 
-    # Scoped metrics for student / supervisor / evaluator / industry / tech admin
-    my_groups = 0
-    if actor.student_id is not None:
-        my_groups = (
-            await db.execute(
-                select(func.count(GroupMember.membership_id)).where(
-                    GroupMember.student_id == actor.student_id,
-                    GroupMember.status == "approved",
+    # ------------------------------------------------------------------
+    # 2. TECHNICAL ADMIN WORKSPACE
+    # ------------------------------------------------------------------
+    if actor.has_role(ROLE_TECH_ADMIN):
+        users_total = int((await db.execute(select(func.count(User.user_id)))).scalar_one())
+        users_active = int(
+            (
+                await db.execute(
+                    select(func.count(User.user_id)).where(User.account_status == "active")
                 )
-            )
-        ).scalar_one()
-    elif actor.faculty_id is not None:
-        my_groups = (
-            await db.execute(
-                select(func.count(SupervisorAssignment.supervisor_assignment_id)).where(
-                    SupervisorAssignment.faculty_id == actor.faculty_id,
-                    SupervisorAssignment.status == "active",
+            ).scalar_one()
+        )
+        jobs_queued = int(
+            (
+                await db.execute(
+                    select(func.count(BackgroundJob.job_id)).where(
+                        BackgroundJob.status.in_(("queued", "retry_scheduled", "running"))
+                    )
                 )
-            )
-        ).scalar_one()
+            ).scalar_one()
+        )
+        audits_total = int((await db.execute(select(func.count(AuditLog.audit_id)))).scalar_one())
+        return {
+            "scope": "institutional",
+            "role_view": "tech_admin",
+            "unread_notifications": unread_notifs,
+            "kpis": {
+                "total_users": users_total,
+                "active_users": users_active,
+                "queued_jobs": jobs_queued,
+                "audit_events": audits_total,
+            },
+            "metrics": {
+                "total_users": users_total,
+                "active_users": users_active,
+                "queued_jobs": jobs_queued,
+            },
+        }
 
-    my_ideas = (
-        await db.execute(
-            select(func.count(ProjectIdea.idea_id)).where(ProjectIdea.submitted_by == actor.user_id)
-        )
-    ).scalar_one()
-    my_evals = (
-        await db.execute(
-            select(func.count(Evaluation.evaluation_id)).where(
-                Evaluation.evaluator_id == actor.user_id
+    # ------------------------------------------------------------------
+    # 3. SUPERVISOR WORKSPACE (Multi-Group Switcher & Comparison)
+    # ------------------------------------------------------------------
+    if actor.has_role(ROLE_SUPERVISOR) and actor.faculty_id is not None:
+        sa_rows = (
+            await db.execute(
+                select(SupervisorAssignment, FypGroup)
+                .join(FypGroup, FypGroup.group_id == SupervisorAssignment.group_id)
+                .where(
+                    SupervisorAssignment.faculty_id == actor.faculty_id,
+                    SupervisorAssignment.status.in_(("active", "proposed")),
+                    SupervisorAssignment.ended_at.is_(None),
+                    FypGroup.status != "dissolved",
+                )
+                .order_by(FypGroup.group_code.asc())
             )
+        ).all()
+
+        groups_comparison: list[dict] = []
+        total_supervised_students = 0
+        sup_group_ids: list[uuid.UUID] = []
+        for sa, grp in sa_rows:
+            sup_group_ids.append(grp.group_id)
+            m_rows = (
+                await db.execute(
+                    select(GroupMember, Student, User)
+                    .join(Student, Student.student_id == GroupMember.student_id)
+                    .join(User, User.user_id == Student.user_id)
+                    .where(
+                        GroupMember.group_id == grp.group_id,
+                        GroupMember.left_at.is_(None),
+                        GroupMember.status == "approved",
+                    )
+                    .order_by(Student.registration_no.asc())
+                )
+            ).all()
+            total_supervised_students += len(m_rows)
+
+            reps = (
+                await db.execute(
+                    select(SupervisorProgressReport)
+                    .where(SupervisorProgressReport.group_id == grp.group_id)
+                    .order_by(
+                        SupervisorProgressReport.period_end.asc(),
+                        SupervisorProgressReport.created_at.asc(),
+                    )
+                )
+            ).scalars().all()
+
+            series = [
+                {
+                    "period_label": r.period_end.strftime("%b '%y"),
+                    "period_end": r.period_end.isoformat(),
+                    "implementation_pct": float(r.implementation_pct),
+                    "iterations_completed": int(r.iterations_completed),
+                    "work_done": r.work_done,
+                }
+                for r in reps
+            ]
+            latest = series[-1] if series else None
+            groups_comparison.append(
+                {
+                    "group_id": str(grp.group_id),
+                    "group_code": grp.group_code,
+                    "group_title": grp.group_title,
+                    "status": grp.status,
+                    "assignment_role": sa.assignment_role,
+                    "member_count": len(m_rows),
+                    "members": [
+                        {"full_name": u.full_name, "registration_no": st.registration_no}
+                        for _gm, st, u in m_rows
+                    ],
+                    "latest_implementation_pct": latest["implementation_pct"] if latest else 0.0,
+                    "iterations_completed": latest["iterations_completed"] if latest else 0,
+                    "progress_series": series,
+                }
+            )
+
+        pending_cr = 0
+        if sup_group_ids:
+            pending_cr = int(
+                (
+                    await db.execute(
+                        select(func.count(GroupChangeRequest.request_id)).where(
+                            GroupChangeRequest.group_id.in_(sup_group_ids),
+                            GroupChangeRequest.status.in_(("submitted", "under_review")),
+                        )
+                    )
+                ).scalar_one()
+            )
+        my_evals = int(
+            (
+                await db.execute(
+                    select(func.count(Evaluation.evaluation_id)).where(
+                        Evaluation.evaluator_id == actor.user_id
+                    )
+                )
+            ).scalar_one()
         )
-    ).scalar_one()
+        return {
+            "scope": "personal",
+            "role_view": "supervisor",
+            "unread_notifications": unread_notifs,
+            "target_pct": target_pct,
+            "kpis": {
+                "assigned_groups_count": len(groups_comparison),
+                "max_cap": max_sup_cap,
+                "total_supervised_students": total_supervised_students,
+                "pending_change_requests": pending_cr,
+                "assigned_evaluations": my_evals,
+            },
+            "groups_comparison": groups_comparison,
+            "metrics": {
+                "assigned_or_member_groups": len(groups_comparison),
+                "submitted_ideas": 0,
+                "assigned_evaluations": my_evals,
+            },
+        }
+
+    # ------------------------------------------------------------------
+    # 4. PANEL / EVALUATOR WORKSPACE
+    # ------------------------------------------------------------------
+    if actor.has_any_role(ROLE_FACULTY_EVALUATOR, ROLE_INDUSTRY_EVALUATOR):
+        sess_rows = (
+            await db.execute(
+                select(
+                    EvaluationSession,
+                    GroupMilestone,
+                    FypGroup,
+                    BatchMilestone,
+                    Rubric,
+                )
+                .join(
+                    GroupPanelAssignment,
+                    GroupPanelAssignment.panel_assignment_id == EvaluationSession.panel_assignment_id,
+                )
+                .join(PanelMember, PanelMember.panel_id == GroupPanelAssignment.panel_id)
+                .join(
+                    GroupMilestone,
+                    GroupMilestone.group_milestone_id == EvaluationSession.group_milestone_id,
+                )
+                .join(FypGroup, FypGroup.group_id == GroupMilestone.group_id)
+                .join(
+                    BatchMilestone,
+                    BatchMilestone.batch_milestone_id == GroupMilestone.batch_milestone_id,
+                )
+                .join(Rubric, Rubric.rubric_id == EvaluationSession.rubric_id)
+                .where(PanelMember.user_id == actor.user_id, PanelMember.left_at.is_(None))
+                .order_by(EvaluationSession.scheduled_at.asc().nullslast())
+            )
+        ).all()
+
+        assigned_sessions: list[dict] = []
+        counts = {"pending": 0, "draft": 0, "submitted": 0, "locked": 0}
+        for sess, _gm, grp, bm, rub in sess_rows:
+            ev = (
+                await db.execute(
+                    select(Evaluation)
+                    .where(
+                        Evaluation.session_id == sess.session_id,
+                        Evaluation.evaluator_id == actor.user_id,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if ev is None:
+                my_status = "pending"
+            elif ev.locked_at is not None or ev.status == "locked":
+                my_status = "locked"
+            elif ev.status == "submitted":
+                my_status = "submitted"
+            else:
+                my_status = "draft"
+            counts[my_status] += 1
+            assigned_sessions.append(
+                {
+                    "session_id": str(sess.session_id),
+                    "group_id": str(grp.group_id),
+                    "group_code": grp.group_code,
+                    "group_title": grp.group_title,
+                    "milestone_title": bm.title,
+                    "rubric_name": rub.rubric_name,
+                    "scheduled_at": sess.scheduled_at.isoformat() if sess.scheduled_at else None,
+                    "room": sess.room,
+                    "session_status": sess.status,
+                    "my_evaluation_status": my_status,
+                }
+            )
+        return {
+            "scope": "personal",
+            "role_view": "evaluator",
+            "unread_notifications": unread_notifs,
+            "kpis": {
+                "total_sessions": len(assigned_sessions),
+                "pending_sheets": counts["pending"],
+                "draft_sheets": counts["draft"],
+                "submitted_sheets": counts["submitted"],
+                "locked_sheets": counts["locked"],
+            },
+            "sessions_by_status": [
+                {"status": "Pending", "count": counts["pending"]},
+                {"status": "Draft", "count": counts["draft"]},
+                {"status": "Submitted", "count": counts["submitted"]},
+                {"status": "Locked", "count": counts["locked"]},
+            ],
+            "assigned_sessions": assigned_sessions,
+            "metrics": {
+                "assigned_or_member_groups": len(assigned_sessions),
+                "submitted_ideas": 0,
+                "assigned_evaluations": counts["submitted"] + counts["locked"],
+            },
+        }
+
+    # ------------------------------------------------------------------
+    # 5. INDUSTRY PARTNER WORKSPACE
+    # ------------------------------------------------------------------
+    if actor.has_role(ROLE_INDUSTRY_PARTNER):
+        idea_rows = (
+            await db.execute(
+                select(ProjectIdea, FypGroup.group_code)
+                .outerjoin(IdeaAllocation, IdeaAllocation.idea_id == ProjectIdea.idea_id)
+                .outerjoin(FypGroup, FypGroup.group_id == IdeaAllocation.group_id)
+                .where(ProjectIdea.submitted_by == actor.user_id)
+                .order_by(ProjectIdea.created_at.desc())
+            )
+        ).all()
+        icounts = {"submitted": 0, "approved": 0, "taken": 0, "rejected": 0}
+        my_ideas_list: list[dict] = []
+        for idea, gcode in idea_rows:
+            if idea.status in icounts:
+                icounts[idea.status] += 1
+            my_ideas_list.append(
+                {
+                    "idea_id": str(idea.idea_id),
+                    "title": idea.title,
+                    "difficulty_level": idea.difficulty_level,
+                    "status": idea.status,
+                    "allocated_group_code": gcode,
+                    "created_at": idea.created_at.isoformat(),
+                }
+            )
+        return {
+            "scope": "personal",
+            "role_view": "industry",
+            "unread_notifications": unread_notifs,
+            "kpis": {
+                "total_ideas": len(my_ideas_list),
+                "submitted": icounts["submitted"],
+                "approved": icounts["approved"],
+                "taken": icounts["taken"],
+                "rejected": icounts["rejected"],
+            },
+            "ideas_by_status": [
+                {"status": "Submitted", "count": icounts["submitted"]},
+                {"status": "Approved", "count": icounts["approved"]},
+                {"status": "Allocated", "count": icounts["taken"]},
+                {"status": "Rejected", "count": icounts["rejected"]},
+            ],
+            "my_ideas": my_ideas_list,
+            "metrics": {
+                "assigned_or_member_groups": icounts["taken"],
+                "submitted_ideas": len(my_ideas_list),
+                "assigned_evaluations": 0,
+            },
+        }
+
+    # ------------------------------------------------------------------
+    # 6. STUDENT WORKSPACE
+    # ------------------------------------------------------------------
+    student_group_payload = None
+    progress_series: list[dict] = []
+    next_milestone_payload = None
+    marks_summary = {
+        "evaluation_marks": "Pending",
+        "supervisor_marks": "Pending",
+        "final_score": "Pending",
+        "letter_grade": "Pending",
+        "publication_status": "Pending Official Release",
+    }
+
+    if actor.student_id is not None:
+        stu = await db.get(Student, actor.student_id)
+        gm_grp = (
+            await db.execute(
+                select(GroupMember, FypGroup)
+                .join(FypGroup, FypGroup.group_id == GroupMember.group_id)
+                .where(
+                    GroupMember.student_id == actor.student_id,
+                    GroupMember.left_at.is_(None),
+                    GroupMember.status.in_(("approved", "invited", "pending")),
+                    FypGroup.status != "dissolved",
+                )
+                .limit(1)
+            )
+        ).first()
+
+        batch_id_for_ms = stu.batch_id if stu else None
+        if gm_grp is not None:
+            my_gm, grp = gm_grp
+            batch_id_for_ms = grp.batch_id
+            m_rows = (
+                await db.execute(
+                    select(GroupMember, Student, User)
+                    .join(Student, Student.student_id == GroupMember.student_id)
+                    .join(User, User.user_id == Student.user_id)
+                    .where(GroupMember.group_id == grp.group_id, GroupMember.left_at.is_(None))
+                    .order_by(Student.registration_no.asc())
+                )
+            ).all()
+            sup_name = (
+                await db.execute(
+                    select(User.full_name)
+                    .join(FacultyProfile, FacultyProfile.user_id == User.user_id)
+                    .join(
+                        SupervisorAssignment,
+                        SupervisorAssignment.faculty_id == FacultyProfile.faculty_id,
+                    )
+                    .where(
+                        SupervisorAssignment.group_id == grp.group_id,
+                        SupervisorAssignment.status == "active",
+                        SupervisorAssignment.ended_at.is_(None),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            student_group_payload = {
+                "group_id": str(grp.group_id),
+                "group_code": grp.group_code,
+                "group_title": grp.group_title,
+                "status": grp.status,
+                "membership_status": my_gm.status,
+                "supervisor_name": sup_name or "Awaiting Assignment",
+                "members": [
+                    {
+                        "full_name": u.full_name,
+                        "registration_no": st.registration_no,
+                        "status": gm.status,
+                    }
+                    for gm, st, u in m_rows
+                ],
+            }
+            reps = (
+                await db.execute(
+                    select(SupervisorProgressReport)
+                    .where(SupervisorProgressReport.group_id == grp.group_id)
+                    .order_by(
+                        SupervisorProgressReport.period_end.asc(),
+                        SupervisorProgressReport.created_at.asc(),
+                    )
+                )
+            ).scalars().all()
+            progress_series = [
+                {
+                    "period_label": r.period_end.strftime("%b '%y"),
+                    "period_end": r.period_end.isoformat(),
+                    "implementation_pct": float(r.implementation_pct),
+                    "iterations_completed": int(r.iterations_completed),
+                    "work_done": r.work_done,
+                }
+                for r in reps
+            ]
+
+        if batch_id_for_ms is not None:
+            upcoming_bm = (
+                await db.execute(
+                    select(BatchMilestone)
+                    .where(
+                        BatchMilestone.batch_id == batch_id_for_ms,
+                        BatchMilestone.due_at >= now,
+                    )
+                    .order_by(BatchMilestone.due_at.asc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if upcoming_bm is not None:
+                days_left = max(0, (upcoming_bm.due_at - now).days)
+                next_milestone_payload = {
+                    "title": upcoming_bm.title,
+                    "due_at": upcoming_bm.due_at.isoformat(),
+                    "days_remaining": days_left,
+                    "late_policy": upcoming_bm.late_policy,
+                }
+
+        # Strictly released marks only — ALWAYS "Pending" when missing/unreleased, NEVER 0
+        released_res = (
+            await db.execute(
+                select(StudentResult, FypRegistration.phase)
+                .join(
+                    ResultPublication,
+                    ResultPublication.publication_id == StudentResult.publication_id,
+                )
+                .join(
+                    FypRegistration,
+                    FypRegistration.registration_id == StudentResult.registration_id,
+                )
+                .where(
+                    FypRegistration.student_id == actor.student_id,
+                    ResultPublication.status == "released",
+                )
+                .order_by(StudentResult.calculated_at.desc())
+                .limit(1)
+            )
+        ).first()
+        if released_res is not None:
+            sr, phase_code = released_res
+            marks_summary = {
+                "phase": phase_code,
+                "evaluation_marks": f"{float(sr.evaluation_score):.2f}"
+                if sr.evaluation_score is not None
+                else "Pending",
+                "supervisor_marks": f"{float(sr.supervisor_score):.2f}"
+                if sr.supervisor_score is not None
+                else "Pending",
+                "final_score": f"{float(sr.final_score):.2f}"
+                if sr.final_score is not None
+                else "Pending",
+                "letter_grade": sr.letter_grade or "Pending",
+                "publication_status": "Official Result Released",
+            }
+
     return {
         "scope": "personal",
-        "unread_notifications": int(unread_notifs),
+        "role_view": "student",
+        "unread_notifications": unread_notifs,
+        "target_pct": target_pct,
+        "group": student_group_payload,
+        "progress_series": progress_series,
+        "next_milestone": next_milestone_payload,
+        "marks_summary": marks_summary,
         "metrics": {
-            "assigned_or_member_groups": int(my_groups),
-            "submitted_ideas": int(my_ideas),
-            "assigned_evaluations": int(my_evals),
+            "assigned_or_member_groups": 1 if student_group_payload else 0,
+            "submitted_ideas": 0,
+            "assigned_evaluations": 0,
         },
     }
 

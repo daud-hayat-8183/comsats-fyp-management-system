@@ -15,6 +15,7 @@ from app.core.audit import record_audit
 from app.core.deps import AuthenticatedActor, get_db, require_permission
 from app.core.errors import AppError
 from app.core.rbac import ROLE_COORDINATOR, ROLE_HOD_COMMITTEE
+from app.db.models.m01_identity import User
 from app.db.models.m02_academic import (
     AcademicPolicy,
     AcademicTerm,
@@ -518,15 +519,20 @@ async def list_registrations(
     actor: AuthenticatedActor = Depends(require_permission("groups:read")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    stmt = select(FypRegistration).order_by(FypRegistration.updated_at.desc())
+    stmt = (
+        select(FypRegistration, Student.registration_no, User.full_name)
+        .join(Student, Student.student_id == FypRegistration.student_id)
+        .join(User, User.user_id == Student.user_id)
+        .order_by(FypRegistration.updated_at.desc())
+    )
     if not actor.has_any_role(ROLE_COORDINATOR, ROLE_HOD_COMMITTEE):
         if actor.student_id is None:
             return {"items": []}
         stmt = stmt.where(FypRegistration.student_id == actor.student_id)
-    rows = (await db.execute(stmt.limit(100))).scalars().all()
+    rows = (await db.execute(stmt.limit(100))).all()
 
     items = []
-    for r in rows:
+    for r, reg_no, full_name in rows:
         latest_check = (
             await db.execute(
                 select(EligibilityCheck)
@@ -539,12 +545,16 @@ async def list_registrations(
             {
                 "registration_id": str(r.registration_id),
                 "student_id": str(r.student_id),
+                "student_name": full_name,
+                "registration_no": reg_no,
                 "window_id": str(r.window_id),
                 "phase": r.phase,
                 "group_id": str(r.group_id) if r.group_id else None,
                 "attempt_no": r.attempt_no,
                 "status": r.status,
+                "submitted_at": r.submitted_at.isoformat() if r.submitted_at else None,
                 "comsis_confirmed_at": r.comsis_confirmed_at.isoformat() if r.comsis_confirmed_at else None,
+                "comsis_confirmed": r.comsis_confirmed_at is not None,
                 "eligibility": (
                     {
                         "status": latest_check.status,

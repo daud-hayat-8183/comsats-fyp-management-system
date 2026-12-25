@@ -7,7 +7,6 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Award,
   Bell,
-  Bot,
   Briefcase,
   ClipboardCheck,
   FileSearch,
@@ -17,14 +16,14 @@ import {
   LogOut,
   Menu,
   Moon,
+  Settings,
   Shield,
   Sun,
   TrendingUp,
-  UserCircle,
   Users,
   X,
 } from "lucide-react";
-import { apiRequest, ROLE_LABELS } from "@/lib/api";
+import { apiRequest, resolveRoleWorkspace, ROLE_LABELS, RoleWorkspace } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { LoadingState, StatusBadge } from "@/components/ui/Primitives";
 
@@ -35,81 +34,59 @@ interface NavItem {
   anyPermission?: string[];
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  {
-    href: "/academic",
-    label: "Academic & Registration",
-    icon: GraduationCap,
-    anyPermission: [
-      "config:read",
-      "eligibility:self:submit",
-      "registration:self:submit",
-      "registration:decide",
-    ],
-  },
-  {
-    href: "/groups",
-    label: "Groups & Supervision",
-    icon: Users,
-    anyPermission: ["groups:read", "groups:write", "groups:admin"],
-  },
-  {
-    href: "/ideas",
-    label: "Project Ideas & Industry",
-    icon: Briefcase,
-    anyPermission: ["ideas:read", "ideas:submit", "industry_messages:access"],
-  },
-  {
-    href: "/proposals",
-    label: "Scopes, Proposals & Similarity",
-    icon: FileSearch,
-    anyPermission: [
-      "scopes:write",
-      "proposals:write",
-      "similarity:self_search",
-      "similarity:manage",
-      "groups:read",
-    ],
-  },
-  {
-    href: "/evaluations",
-    label: "Milestones & Evaluations",
-    icon: ClipboardCheck,
-    anyPermission: ["milestones:read", "evaluations:score", "panels:manage"],
-  },
-  {
-    href: "/progress",
-    label: "Progress & Meetings",
-    icon: TrendingUp,
-    anyPermission: ["progress:read", "progress:write", "progress:student_review", "supervisor_marks:write"],
-  },
-  {
-    href: "/documents",
-    label: "Documents & Compliance",
-    icon: FileText,
-    anyPermission: ["files:upload", "files:download", "documents:submit", "documents:review"],
-  },
-  {
-    href: "/results",
-    label: "Results, Feedback & Reports",
-    icon: Award,
-    anyPermission: ["results:read", "results:publish", "feedback:read", "feedback:manage", "reports:export"],
-  },
-  {
-    href: "/assistant",
-    label: "FYP Knowledge Assistant",
-    icon: Bot,
-    anyPermission: ["rag:query", "rag:manage"],
-  },
-  {
-    href: "/admin",
-    label: "Administration & Audit",
-    icon: Shield,
-    anyPermission: ["users:read", "audit:read", "jobs:manage"],
-  },
-  { href: "/profile", label: "Profile & Security", icon: UserCircle },
-];
+const WORKSPACE_META: Record<RoleWorkspace, { badge: string; navHeader: string }> = {
+  coordinator: { badge: "Coordinator Console", navHeader: "Academic Governance" },
+  supervisor: { badge: "Supervisor Workspace", navHeader: "Supervision & Grading" },
+  evaluator: { badge: "Evaluation Panel", navHeader: "Panel Assessment" },
+  industry: { badge: "Industry Portal", navHeader: "Sponsored Capstone" },
+  student: { badge: "Student Portal", navHeader: "My Capstone Journey" },
+  tech_admin: { badge: "System Administration", navHeader: "Platform Operations" },
+};
+
+const ROLE_NAV_MAP: Record<RoleWorkspace, NavItem[]> = {
+  coordinator: [
+    { href: "/dashboard", label: "Coordinator Overview", icon: LayoutDashboard },
+    { href: "/groups", label: "Groups & Supervision", icon: Users, anyPermission: ["groups:read"] },
+    { href: "/academic", label: "Policies & Registrations", icon: GraduationCap, anyPermission: ["config:read"] },
+    { href: "/proposals", label: "Proposals & Similarity", icon: FileSearch, anyPermission: ["groups:read"] },
+    { href: "/evaluations", label: "Panels & Evaluations", icon: ClipboardCheck, anyPermission: ["milestones:read"] },
+    { href: "/results", label: "Results & Exports", icon: Award, anyPermission: ["results:read"] },
+    { href: "/admin", label: "Users & CSV Import", icon: Shield, anyPermission: ["users:read", "imports:manage"] },
+  ],
+  supervisor: [
+    { href: "/dashboard", label: "Supervision Overview", icon: LayoutDashboard },
+    { href: "/groups", label: "My Assigned Groups", icon: Users, anyPermission: ["groups:read"] },
+    { href: "/progress", label: "Progress & Marks (/40)", icon: TrendingUp, anyPermission: ["progress:read"] },
+    { href: "/proposals", label: "Scopes & Proposals", icon: FileSearch, anyPermission: ["groups:read"] },
+    { href: "/documents", label: "Documents & Turnitin", icon: FileText, anyPermission: ["files:download"] },
+    { href: "/evaluations", label: "Panel Evaluations", icon: ClipboardCheck, anyPermission: ["evaluations:score"] },
+  ],
+  evaluator: [
+    { href: "/dashboard", label: "Evaluation Overview", icon: LayoutDashboard },
+    { href: "/evaluations", label: "Rubric Scoring", icon: ClipboardCheck, anyPermission: ["milestones:read", "evaluations:score"] },
+    { href: "/proposals", label: "Proposals & Scopes", icon: FileSearch, anyPermission: ["groups:read"] },
+    { href: "/documents", label: "Submitted Documents", icon: FileText, anyPermission: ["files:download"] },
+  ],
+  industry: [
+    { href: "/dashboard", label: "Partner Overview", icon: LayoutDashboard },
+    { href: "/ideas", label: "Project Ideas & Messages", icon: Briefcase, anyPermission: ["ideas:read", "ideas:submit"] },
+    { href: "/evaluations", label: "Assigned Evaluations", icon: ClipboardCheck, anyPermission: ["evaluations:score"] },
+    { href: "/profile", label: "Account & Security", icon: Settings },
+  ],
+  student: [
+    { href: "/dashboard", label: "My FYP Overview", icon: LayoutDashboard },
+    { href: "/groups", label: "My Group & Teammates", icon: Users, anyPermission: ["groups:read"] },
+    { href: "/academic", label: "FYP Registration", icon: GraduationCap, anyPermission: ["registration:self:submit", "config:read"] },
+    { href: "/proposals", label: "Scope & Proposal", icon: FileSearch, anyPermission: ["scopes:write", "proposals:write"] },
+    { href: "/progress", label: "Progress & Meetings", icon: TrendingUp, anyPermission: ["progress:read"] },
+    { href: "/documents", label: "Documents & Uploads", icon: FileText, anyPermission: ["documents:submit", "files:upload"] },
+    { href: "/ideas", label: "Approved Ideas Catalog", icon: Briefcase, anyPermission: ["ideas:read"] },
+  ],
+  tech_admin: [
+    { href: "/admin", label: "Users, Jobs & Audit", icon: Shield, anyPermission: ["users:read", "jobs:manage", "audit:read"] },
+    { href: "/profile", label: "Account & MFA Security", icon: Settings },
+  ],
+};
 
 interface NotificationItem {
   notification_id: string;
@@ -173,7 +150,9 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  const visibleNav = NAV_ITEMS.filter(
+  const workspace = resolveRoleWorkspace(user.roles);
+  const meta = WORKSPACE_META[workspace];
+  const visibleNav = ROLE_NAV_MAP[workspace].filter(
     (item) => !item.anyPermission || item.anyPermission.some((p) => hasPermission(p))
   );
   const unreadCount = notifications.filter((n) => n.status === "unread").length;
@@ -188,7 +167,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
   const sidebarContent = (
     <div className="flex h-full flex-col bg-white text-[#172033] dark:bg-[#111827] dark:text-slate-100">
       {/* Brand Header */}
-      <div className="flex h-[62px] items-center gap-3 border-b border-[#E8ECF3] px-5 dark:border-slate-800/90">
+      <div className="flex h-[64px] items-center gap-3 border-b border-[#E8ECF3] px-5 dark:border-slate-800/90">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#E8ECF3] bg-white p-0.5 shadow-sm dark:border-slate-700">
           <Image
             src="/cui-logo.jpg"
@@ -203,45 +182,55 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
           <p className="truncate text-[14.5px] font-semibold tracking-tight text-[#172033] dark:text-white">
             COMSATS FYP
           </p>
-          <p className="truncate text-[11px] font-medium text-[#94A3B8] dark:text-slate-400">
-            BS Business Data Analytics
+          <p className="truncate text-[11px] font-medium text-[#4F46E5] dark:text-indigo-400">
+            {meta.badge}
           </p>
         </div>
       </div>
 
-      {/* Primary Navigation */}
-      <nav className="flex-1 space-y-1 overflow-y-auto px-3.5 py-4" aria-label="Primary">
-        {visibleNav.map((item) => {
-          const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              title={item.label}
-              onClick={() => setMobileOpen(false)}
-              className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13.5px] font-medium transition-all duration-180 ease-out ${
-                active
-                  ? "bg-[#EDE9FE] text-[#4F46E5] dark:bg-indigo-950/70 dark:text-indigo-300"
-                  : "text-[#475569] hover:bg-[#F5F7FB] hover:text-[#172033] dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100"
-              }`}
-            >
-              <Icon
-                className={`h-[17px] w-[17px] shrink-0 transition-colors ${
+      {/* Role-Tailored Primary Navigation (4-7 Focused Links) */}
+      <div className="flex-1 overflow-y-auto px-3.5 py-4">
+        <p className="mb-2 px-3 text-[10.5px] font-semibold uppercase tracking-wider text-[#94A3B8] dark:text-slate-500">
+          {meta.navHeader}
+        </p>
+        <nav className="space-y-1" aria-label="Primary">
+          {visibleNav.map((item) => {
+            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                title={item.label}
+                onClick={() => setMobileOpen(false)}
+                className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13.5px] font-medium transition-all duration-180 ease-out ${
                   active
-                    ? "text-[#4F46E5] dark:text-indigo-300"
-                    : "text-[#94A3B8] group-hover:text-[#475569] dark:text-slate-500 dark:group-hover:text-slate-300"
+                    ? "bg-[#EDE9FE] text-[#4F46E5] dark:bg-indigo-950/70 dark:text-indigo-300"
+                    : "text-[#475569] hover:bg-[#F5F7FB] hover:text-[#172033] dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100"
                 }`}
-              />
-              <span className="truncate">{item.label}</span>
-            </Link>
-          );
-        })}
-      </nav>
+              >
+                <Icon
+                  className={`h-[17px] w-[17px] shrink-0 transition-colors ${
+                    active
+                      ? "text-[#4F46E5] dark:text-indigo-300"
+                      : "text-[#94A3B8] group-hover:text-[#475569] dark:text-slate-500 dark:group-hover:text-slate-300"
+                  }`}
+                />
+                <span className="truncate">{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+      </div>
 
-      {/* Bottom Profile & Quick Sign Out */}
+      {/* Bottom Profile Card (Links to Profile & Security) */}
       <div className="border-t border-[#E8ECF3] p-4 dark:border-slate-800/90">
-        <div className="flex items-center gap-3 rounded-xl bg-[#F5F7FB] p-3 dark:bg-slate-800/60">
+        <Link
+          href="/profile"
+          onClick={() => setMobileOpen(false)}
+          title="Profile & Security Settings"
+          className="group flex items-center gap-3 rounded-xl bg-[#F5F7FB] p-3 transition hover:bg-[#EDE9FE]/50 dark:bg-slate-800/60 dark:hover:bg-slate-800"
+        >
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#EDE9FE] text-xs font-semibold text-[#4F46E5] dark:bg-indigo-950 dark:text-indigo-300">
             {initials || "CU"}
           </div>
@@ -251,7 +240,8 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
             </p>
             <p className="truncate text-[11px] text-[#718096] dark:text-slate-400">{user.email}</p>
           </div>
-        </div>
+          <Settings className="h-4 w-4 shrink-0 text-[#94A3B8] transition group-hover:text-[#4F46E5]" />
+        </Link>
         <div className="mt-2.5 flex flex-wrap gap-1">
           {user.roles.map((r) => (
             <span
@@ -268,8 +258,8 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-[#F5F7FB] dark:bg-[#0B1120]">
-      {/* Desktop Sidebar (256px) */}
-      <aside className="hidden w-[256px] shrink-0 border-r border-[#E8ECF3] bg-white lg:block dark:border-slate-800/90 dark:bg-[#111827]">
+      {/* Desktop Sidebar (252px) */}
+      <aside className="hidden w-[252px] shrink-0 border-r border-[#E8ECF3] bg-white lg:block dark:border-slate-800/90 dark:bg-[#111827]">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
@@ -304,7 +294,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
               </span>
               <span className="text-[#CBD5E1] dark:text-slate-600">/</span>
               <span className="truncate text-[#718096] dark:text-slate-400">
-                Department of Management Sciences
+                BS Business Data Analytics · {meta.badge}
               </span>
             </div>
           </div>

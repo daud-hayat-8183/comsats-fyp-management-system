@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { getDefaultRouteForRoles } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { LoadingState } from "@/components/ui/Primitives";
 
@@ -11,7 +12,7 @@ export default function HomePage() {
 
   useEffect(() => {
     if (!loading) {
-      router.replace(user ? "/dashboard" : "/login");
+      router.replace(user ? getDefaultRouteForRoles(user.roles) : "/login");
     }
   }, [loading, user, router]);
 

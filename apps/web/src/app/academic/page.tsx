@@ -64,12 +64,20 @@ interface WindowItem {
 
 interface RegistrationItem {
   registration_id: string;
+  student_id: string;
   student_name?: string;
   registration_no?: string;
   phase: string;
   status: string;
-  comsis_confirmed: boolean;
-  submitted_at: string | null;
+  comsis_confirmed?: boolean;
+  comsis_confirmed_at?: string | null;
+  submitted_at?: string | null;
+  eligibility?: {
+    status: string;
+    earned_credits: number;
+    required_credits: number | null;
+    failed_or_missing: Array<{ course_id?: string; outcome?: string }>;
+  } | null;
 }
 
 export default function AcademicPage() {
@@ -77,7 +85,6 @@ export default function AcademicPage() {
   const [overview, setOverview] = useState<AcademicOverview | null>(null);
   const [windows, setWindows] = useState<WindowItem[]>([]);
   const [registrations, setRegistrations] = useState<RegistrationItem[]>([]);
-  const [eligibility, setEligibility] = useState<Record<string, unknown> | null>(null);
   const [selectedWindow, setSelectedWindow] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -92,7 +99,9 @@ export default function AcademicPage() {
     try {
       const [ov, regs, wins] = await Promise.all([
         apiRequest<AcademicOverview>("/api/v1/academic/overview"),
-        apiRequest<{ items: RegistrationItem[] } | RegistrationItem[]>("/api/v1/academic/registrations")
+        apiRequest<{ items: RegistrationItem[] } | RegistrationItem[]>(
+          "/api/v1/academic/registrations"
+        )
           .then(unwrapList)
           .catch(() => []),
         apiRequest<{ items: WindowItem[] } | WindowItem[]>("/api/v1/academic/registration-windows")
@@ -106,7 +115,7 @@ export default function AcademicPage() {
         setSelectedWindow(wins[0].window_id);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to load academic data.");
+      setError(err instanceof ApiError ? err.message : "Failed to load academic configuration.");
     } finally {
       setLoading(false);
     }
@@ -116,31 +125,22 @@ export default function AcademicPage() {
     void load();
   }, [load]);
 
-  const checkMyEligibility = async () => {
-    if (!user?.student_id) return;
-    setError(null);
-    try {
-      const res = await apiRequest<Record<string, unknown>>(
-        `/api/v1/academic/students/${user.student_id}/eligibility-check`,
-        { method: "POST" }
-      );
-      setEligibility(res);
-      setNotice(`Derived eligibility status: ${String(res.status)}`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Eligibility check failed.");
-    }
-  };
-
   const submitRegistration = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedWindow) return;
     setError(null);
     try {
-      await apiRequest("/api/v1/academic/registrations", {
+      const res = await apiRequest<{
+        phase: string;
+        eligibility_status: string;
+        earned_credits: number;
+      }>("/api/v1/academic/registrations", {
         method: "POST",
         body: { window_id: selectedWindow },
       });
-      setNotice("FYP registration submitted for coordinator review.");
+      setNotice(
+        `FYP (${res.phase}) registration submitted · Derived Eligibility: ${res.eligibility_status} (${res.earned_credits} verified credits).`
+      );
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Registration submission failed.");
@@ -207,180 +207,144 @@ export default function AcademicPage() {
     }
   };
 
+  const myLatestReg = user?.student_id ? registrations[0] || null : null;
+
   return (
     <PortalShell>
       <PageHeader
-        title="Academic Configuration & FYP Registration"
-        subtitle="Versioned policies (preserving unresolved TBC blockers without inventing defaults), batches, official rubrics, eligibility, and registrations."
-        actions={
-          user?.student_id ? (
-            <button type="button" onClick={checkMyEligibility} className="btn-primary">
-              Run Derived Eligibility Check
-            </button>
-          ) : undefined
-        }
+        title="Academic Policies, Rubrics & FYP Registration"
+        subtitle="Versioned Handbook V2.1 policies (preserving unresolved TBC blockers without inventing defaults), official rubrics, derived credit eligibility snapshots, and phase registrations."
       />
 
       {error && <AlertBanner tone="error" message={error} onDismiss={() => setError(null)} />}
       {notice && <AlertBanner tone="success" message={notice} onDismiss={() => setNotice(null)} />}
 
-      {eligibility && (
-        <AlertBanner
-          tone="info"
-          title="Live Derived Eligibility Result"
-          message={`Earned credits (latest course attempts): ${String(eligibility.earned_credits ?? "N/A")} · Status: ${String(eligibility.status ?? "")}`}
-          onDismiss={() => setEligibility(null)}
-        />
-      )}
-
       {loading ? (
         <LoadingState />
       ) : (
         <div className="space-y-8">
-          {/* Student Registration Submission */}
-          {hasPermission("registration:self:submit") && windows.length > 0 && (
-            <section className="portal-card p-5">
-              <h2 className="text-sm font-semibold text-navy-900 dark:text-white">
-                Submit FYP Phase Registration
-              </h2>
-              <form onSubmit={submitRegistration} className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
-                <div className="flex-1">
-                  <label className="form-label">Registration Window</label>
-                  <select className="form-input" value={selectedWindow} onChange={(e) => setSelectedWindow(e.target.value)}>
-                    {windows.map((w) => (
-                      <option key={w.window_id} value={w.window_id}>
-                        {w.phase} ({new Date(w.opens_at).toLocaleDateString()} – {new Date(w.closes_at).toLocaleDateString()})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <button type="submit" className="btn-primary">
-                  Submit Registration
-                </button>
-              </form>
-            </section>
-          )}
-
-          {/* Academic Policies */}
-          <section className="space-y-3">
-            <h2 className="text-base font-semibold text-navy-900 dark:text-white">
-              Versioned Academic Policies
-            </h2>
-            <DataTable
-              rows={overview?.policies || []}
-              rowKey={(r) => r.policy_id}
-              columns={[
-                { header: "Version", render: (r) => <span className="font-medium">{r.version}</span> },
-                { header: "Status", render: (r) => <StatusBadge status={r.status} /> },
-                {
-                  header: "Min Credits (DEC-04)",
-                  render: (r) =>
-                    r.min_earned_credits !== null ? (
-                      `${r.min_earned_credits} cr`
-                    ) : (
-                      <span className="text-xs font-semibold text-amber-700">
-                        TBC (Blocks Finalization)
-                      </span>
-                    ),
-                },
-                { header: "Turnitin Cap", render: (r) => `≤ ${r.turnitin_limit_pct}%` },
-                { header: "Group / Sup Cap", render: (r) => `${r.min_group_size}-${r.max_group_size} / ≤${r.supervisor_capacity}` },
-                {
-                  header: "Action",
-                  render: (r) =>
-                    hasPermission("config:approve") && r.status === "draft" ? (
-                      <button type="button" onClick={() => void approvePolicy(r.policy_id)} className="btn-primary px-2.5 py-1 text-xs">
-                        Approve &amp; Activate
-                      </button>
-                    ) : (
-                      <span className="text-xs text-slate-400">—</span>
-                    ),
-                },
-              ]}
-            />
-          </section>
-
-          {/* Create Draft Policy (Coordinator) */}
-          {hasPermission("config:write") && (
-            <section className="portal-card p-5">
-              <h3 className="text-sm font-semibold text-navy-900 dark:text-white">
-                Create New Versioned Policy (Draft)
-              </h3>
-              <form onSubmit={createPolicy} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="form-label">Policy Version Code</label>
-                  <input
-                    required
-                    placeholder="e.g. v2026.2-draft"
-                    className="form-input"
-                    value={newPolicyVer}
-                    onChange={(e) => setNewPolicyVer(e.target.value)}
+          {/* Student Derived Eligibility Snapshot + Phase Registration */}
+          {user?.student_id && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <section className="portal-card p-6">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-[15px] font-semibold text-[#172033] dark:text-white">
+                    My Derived Eligibility Snapshot
+                  </h2>
+                  <StatusBadge
+                    status={myLatestReg?.eligibility?.status || "pending"}
+                    label={myLatestReg?.eligibility?.status || "Awaiting Registration"}
                   />
                 </div>
-                <div>
-                  <label className="form-label">Min Earned Credits (leave blank for TBC)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={160}
-                    className="form-input"
-                    value={minCredits}
-                    onChange={(e) => setMinCredits(e.target.value)}
-                  />
-                </div>
-                <div className="flex items-end">
-                  <button type="submit" className="btn-primary w-full">
-                    Create Draft Policy
-                  </button>
-                </div>
-              </form>
-            </section>
+                {myLatestReg?.eligibility ? (
+                  <div className="mt-3 space-y-1.5 text-xs text-[#475569] dark:text-slate-300">
+                    <p>
+                      Verified Earned Credits:{" "}
+                      <strong className="text-[#172033] dark:text-white">
+                        {myLatestReg.eligibility.earned_credits} cr
+                      </strong>{" "}
+                      (Policy requirement:{" "}
+                      {myLatestReg.eligibility.required_credits !== null
+                        ? `${myLatestReg.eligibility.required_credits} cr`
+                        : "TBC"}
+                      )
+                    </p>
+                    <p>
+                      COMSIS Enrollment:{" "}
+                      <strong>
+                        {myLatestReg.comsis_confirmed_at
+                          ? `Confirmed (${new Date(myLatestReg.comsis_confirmed_at).toLocaleDateString()})`
+                          : "Pending Confirmation"}
+                      </strong>
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs text-[#718096]">
+                    Submit a phase registration in an open registration window to automatically
+                    compute your verified course-credit and prerequisite eligibility snapshot.
+                  </p>
+                )}
+              </section>
+
+              {hasPermission("registration:self:submit") && windows.length > 0 && (
+                <section className="portal-card p-6">
+                  <h2 className="text-[15px] font-semibold text-[#172033] dark:text-white">
+                    Submit FYP Phase Registration
+                  </h2>
+                  <form
+                    onSubmit={submitRegistration}
+                    className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end"
+                  >
+                    <div className="flex-1">
+                      <label className="form-label">Open Registration Window</label>
+                      <select
+                        className="form-input"
+                        value={selectedWindow}
+                        onChange={(e) => setSelectedWindow(e.target.value)}
+                      >
+                        {windows.map((w) => (
+                          <option key={w.window_id} value={w.window_id}>
+                            {w.phase} ({new Date(w.opens_at).toLocaleDateString()} –{" "}
+                            {new Date(w.closes_at).toLocaleDateString()})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <button type="submit" className="btn-primary">
+                      Submit Registration
+                    </button>
+                  </form>
+                </section>
+              )}
+            </div>
           )}
 
-          {/* Active Batches & Official Rubrics */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <section className="space-y-3">
-              <h2 className="text-base font-semibold text-navy-900 dark:text-white">Batches &amp; Schemes</h2>
-              <DataTable
-                rows={overview?.batches || []}
-                rowKey={(b) => b.batch_id}
-                columns={[
-                  { header: "Code", render: (b) => <span className="font-medium">{b.batch_code}</span> },
-                  { header: "Name", render: (b) => b.batch_name },
-                  { header: "Status", render: (b) => <StatusBadge status={b.status} /> },
-                ]}
-              />
-            </section>
-
-            <section className="space-y-3">
-              <h2 className="text-base font-semibold text-navy-900 dark:text-white">
-                Versioned Rubrics
-              </h2>
-              <DataTable
-                rows={overview?.rubrics || []}
-                rowKey={(r) => r.rubric_id}
-                columns={[
-                  { header: "Rubric", render: (r) => <span className="font-medium">{r.rubric_name}</span> },
-                  { header: "Max", render: (r) => `/${r.total_max_marks}` },
-                  { header: "Credit", render: (r) => (r.is_credit_bearing ? "Graded" : "Non-Credit") },
-                  { header: "Status", render: (r) => <StatusBadge status={r.status} /> },
-                ]}
-              />
-            </section>
-          </div>
-
-          {/* FYP Registrations */}
+          {/* FYP Registrations Queue */}
           <section className="space-y-3">
-            <h2 className="text-base font-semibold text-navy-900 dark:text-white">
+            <h2 className="text-base font-semibold text-[#172033] dark:text-white">
               FYP Registrations ({registrations.length})
             </h2>
             <DataTable
               rows={registrations}
               rowKey={(r) => r.registration_id}
               columns={[
-                { header: "Student", render: (r) => r.student_name || r.registration_no || r.registration_id.slice(0, 8) },
-                { header: "Phase", render: (r) => r.phase },
-                { header: "COMSIS", render: (r) => (r.comsis_confirmed ? "Confirmed" : "Pending") },
+                {
+                  header: "Student",
+                  render: (r) => (
+                    <div>
+                      <p className="font-medium text-[#172033] dark:text-white">
+                        {r.student_name || r.registration_id.slice(0, 8)}
+                      </p>
+                      {r.registration_no && (
+                        <p className="text-xs text-[#718096]">{r.registration_no}</p>
+                      )}
+                    </div>
+                  ),
+                },
+                { header: "Phase", render: (r) => <span className="font-semibold">{r.phase}</span> },
+                {
+                  header: "Derived Eligibility",
+                  render: (r) =>
+                    r.eligibility ? (
+                      <div className="flex items-center gap-2">
+                        <StatusBadge status={r.eligibility.status} />
+                        <span className="text-xs text-[#718096]">
+                          {r.eligibility.earned_credits} cr
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-[#94A3B8]">—</span>
+                    ),
+                },
+                {
+                  header: "COMSIS",
+                  render: (r) =>
+                    r.comsis_confirmed_at || r.comsis_confirmed ? (
+                      <StatusBadge status="approved" label="Confirmed" />
+                    ) : (
+                      <StatusBadge status="pending" label="Pending" />
+                    ),
+                },
                 { header: "Status", render: (r) => <StatusBadge status={r.status} /> },
                 {
                   header: "Actions",
@@ -409,6 +373,122 @@ export default function AcademicPage() {
               ]}
             />
           </section>
+
+          {/* Versioned Academic Policies */}
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-[#172033] dark:text-white">
+              Versioned Academic Policies
+            </h2>
+            <DataTable
+              rows={overview?.policies || []}
+              rowKey={(r) => r.policy_id}
+              columns={[
+                { header: "Version", render: (r) => <span className="font-medium">{r.version}</span> },
+                { header: "Status", render: (r) => <StatusBadge status={r.status} /> },
+                {
+                  header: "Min Credits (DEC-04)",
+                  render: (r) =>
+                    r.min_earned_credits !== null ? (
+                      `${r.min_earned_credits} cr`
+                    ) : (
+                      <span className="text-xs font-semibold text-amber-700">
+                        TBC (Blocks Finalization)
+                      </span>
+                    ),
+                },
+                { header: "Turnitin Cap", render: (r) => `≤ ${r.turnitin_limit_pct}%` },
+                {
+                  header: "Group / Sup Cap",
+                  render: (r) => `${r.min_group_size}-${r.max_group_size} / ≤${r.supervisor_capacity}`,
+                },
+                {
+                  header: "Action",
+                  render: (r) =>
+                    hasPermission("config:approve") && r.status === "draft" ? (
+                      <button
+                        type="button"
+                        onClick={() => void approvePolicy(r.policy_id)}
+                        className="btn-primary px-2.5 py-1 text-xs"
+                      >
+                        Approve &amp; Activate
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-400">—</span>
+                    ),
+                },
+              ]}
+            />
+          </section>
+
+          {hasPermission("config:write") && (
+            <section className="portal-card p-6">
+              <h3 className="text-[15px] font-semibold text-[#172033] dark:text-white">
+                Create New Versioned Policy (Draft)
+              </h3>
+              <form onSubmit={createPolicy} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="form-label">Policy Version Code</label>
+                  <input
+                    required
+                    placeholder="e.g. v2026.2-draft"
+                    className="form-input"
+                    value={newPolicyVer}
+                    onChange={(e) => setNewPolicyVer(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Min Earned Credits (blank = TBC)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={160}
+                    className="form-input"
+                    value={minCredits}
+                    onChange={(e) => setMinCredits(e.target.value)}
+                  />
+                </div>
+                <div className="flex items-end">
+                  <button type="submit" className="btn-primary w-full">
+                    Create Draft Policy
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+
+          {/* Active Batches & Official Rubrics */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <section className="space-y-3">
+              <h2 className="text-base font-semibold text-[#172033] dark:text-white">
+                Batches &amp; Schemes
+              </h2>
+              <DataTable
+                rows={overview?.batches || []}
+                rowKey={(b) => b.batch_id}
+                columns={[
+                  { header: "Code", render: (b) => <span className="font-medium">{b.batch_code}</span> },
+                  { header: "Name", render: (b) => b.batch_name },
+                  { header: "Status", render: (b) => <StatusBadge status={b.status} /> },
+                ]}
+              />
+            </section>
+
+            <section className="space-y-3">
+              <h2 className="text-base font-semibold text-[#172033] dark:text-white">
+                Official Versioned Rubrics
+              </h2>
+              <DataTable
+                rows={overview?.rubrics || []}
+                rowKey={(r) => r.rubric_id}
+                columns={[
+                  { header: "Rubric", render: (r) => <span className="font-medium">{r.rubric_name}</span> },
+                  { header: "Max", render: (r) => `/${r.total_max_marks}` },
+                  { header: "Credit", render: (r) => (r.is_credit_bearing ? "Graded" : "Non-Credit") },
+                  { header: "Status", render: (r) => <StatusBadge status={r.status} /> },
+                ]}
+              />
+            </section>
+          </div>
         </div>
       )}
     </PortalShell>

@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select, update
+from sqlalchemy import String, cast, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.audit import record_audit
@@ -98,10 +98,24 @@ async def list_users(
     actor: AuthenticatedActor = Depends(require_permission("users:read")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    stmt = select(User).order_by(User.created_at.desc())
-    if search:
-        pat = f"%{search.strip()}%"
-        stmt = stmt.where(User.full_name.ilike(pat) | User.email.ilike(pat))
+    stmt = (
+        select(User, Student.registration_no, Student.student_id)
+        .outerjoin(Student, Student.user_id == User.user_id)
+        .order_by(User.created_at.desc())
+    )
+    if search and search.strip():
+        q = search.strip()
+        pat = f"%{q}%"
+        stmt = stmt.where(
+            or_(
+                User.full_name.ilike(pat),
+                User.email.ilike(pat),
+                User.mobile.ilike(pat),
+                Student.registration_no.ilike(pat),
+                cast(User.user_id, String).ilike(f"{q}%"),
+                cast(Student.student_id, String).ilike(f"{q}%"),
+            )
+        )
     if role_code:
         stmt = (
             stmt.join(UserRole, UserRole.user_id == User.user_id)
@@ -109,10 +123,10 @@ async def list_users(
             .where(Role.role_code == role_code, UserRole.revoked_at.is_(None))
         )
     total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
-    users = (await db.execute(stmt.limit(limit).offset(offset))).scalars().all()
+    rows = (await db.execute(stmt.limit(limit).offset(offset))).all()
 
     items = []
-    for u in users:
+    for u, registration_no, student_id in rows:
         rcodes = list(
             (
                 await db.execute(
@@ -127,6 +141,8 @@ async def list_users(
         items.append(
             {
                 "user_id": str(u.user_id),
+                "student_id": str(student_id) if student_id else None,
+                "registration_no": registration_no,
                 "full_name": u.full_name,
                 "email": u.email,
                 "mobile": u.mobile,

@@ -5,19 +5,19 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { KeyRound, Lock, Mail, ShieldCheck } from "lucide-react";
-import { ApiError, apiRequest } from "@/lib/api";
+import { ApiError, apiRequest, getDefaultRouteForRoles } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { AlertBanner } from "@/components/ui/Primitives";
 
 const DEMO_ACCOUNTS = [
   { label: "FYP Coordinator", email: "coordinator@demo.comsats.local" },
-  { label: "HoD / Committee", email: "hod@demo.comsats.local" },
-  { label: "Student (Group 1)", email: "student1@demo.comsats.local" },
-  { label: "Student (Group 2)", email: "student4@demo.comsats.local" },
-  { label: "Supervisor + Evaluator", email: "supervisor1@demo.comsats.local" },
-  { label: "Faculty Evaluator", email: "evaluator1@demo.comsats.local" },
+  { label: "Supervisor (3 Groups)", email: "supervisor1@demo.comsats.local" },
+  { label: "Student (Active Group)", email: "student1@demo.comsats.local" },
+  { label: "Student (Unassigned)", email: "student6@demo.comsats.local" },
+  { label: "Panel Evaluator", email: "evaluator1@demo.comsats.local" },
   { label: "Industry Partner", email: "industry1@demo.comsats.local" },
   { label: "Industry Evaluator", email: "industry.eval@demo.comsats.local" },
+  { label: "HoD / Committee", email: "hod@demo.comsats.local" },
   { label: "Technical Admin", email: "admin@demo.comsats.local" },
 ];
 
@@ -33,7 +33,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (user) {
-      router.replace("/dashboard");
+      router.replace(getDefaultRouteForRoles(user.roles));
     }
   }, [user, router]);
 
@@ -51,8 +51,8 @@ export default function LoginPage() {
         },
         skipRefresh: true,
       });
-      await refreshUser();
-      router.replace("/dashboard");
+      const profile = await refreshUser();
+      router.replace(getDefaultRouteForRoles(profile?.roles));
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.code === "mfa_required") {
