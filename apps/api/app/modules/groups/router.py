@@ -148,59 +148,70 @@ async def list_groups(
         stmt = stmt.where(FypGroup.group_id.in_(allowed_group_ids))
 
     groups = (await db.execute(stmt.limit(limit))).scalars().all()
-    items = []
-    for g in groups:
-        m_rows = (
+    gids = [g.group_id for g in groups]
+
+    members_by_gid: dict[uuid.UUID, list] = {gid: [] for gid in gids}
+    sups_by_gid: dict[uuid.UUID, list] = {gid: [] for gid in gids}
+    if gids:
+        all_m_rows = (
             await db.execute(
                 select(GroupMember, Student, User)
                 .join(Student, Student.student_id == GroupMember.student_id)
                 .join(User, User.user_id == Student.user_id)
-                .where(GroupMember.group_id == g.group_id, GroupMember.left_at.is_(None))
+                .where(GroupMember.group_id.in_(gids), GroupMember.left_at.is_(None))
+                .order_by(Student.registration_no.asc())
             )
         ).all()
-        s_rows = (
+        for gm, st, u in all_m_rows:
+            members_by_gid.setdefault(gm.group_id, []).append((gm, st, u))
+
+        all_s_rows = (
             await db.execute(
                 select(SupervisorAssignment, FacultyProfile, User)
                 .join(FacultyProfile, FacultyProfile.faculty_id == SupervisorAssignment.faculty_id)
                 .join(User, User.user_id == FacultyProfile.user_id)
                 .where(
-                    SupervisorAssignment.group_id == g.group_id,
+                    SupervisorAssignment.group_id.in_(gids),
                     SupervisorAssignment.ended_at.is_(None),
                 )
             )
         ).all()
-        items.append(
-            {
-                "group_id": str(g.group_id),
-                "batch_id": str(g.batch_id),
-                "group_code": g.group_code,
-                "group_title": g.group_title,
-                "status": g.status,
-                "row_version": g.row_version,
-                "finalized_at": g.finalized_at.isoformat() if g.finalized_at else None,
-                "members": [
-                    {
-                        "membership_id": str(gm.membership_id),
-                        "student_id": str(st.student_id),
-                        "registration_no": st.registration_no,
-                        "full_name": u.full_name,
-                        "email": u.email,
-                        "status": gm.status,
-                    }
-                    for gm, st, u in m_rows
-                ],
-                "supervisors": [
-                    {
-                        "supervisor_assignment_id": str(sa.supervisor_assignment_id),
-                        "faculty_id": str(fp.faculty_id),
-                        "full_name": u.full_name,
-                        "assignment_role": sa.assignment_role,
-                        "status": sa.status,
-                    }
-                    for sa, fp, u in s_rows
-                ],
-            }
-        )
+        for sa, fp, u in all_s_rows:
+            sups_by_gid.setdefault(sa.group_id, []).append((sa, fp, u))
+
+    items = [
+        {
+            "group_id": str(g.group_id),
+            "batch_id": str(g.batch_id),
+            "group_code": g.group_code,
+            "group_title": g.group_title,
+            "status": g.status,
+            "row_version": g.row_version,
+            "finalized_at": g.finalized_at.isoformat() if g.finalized_at else None,
+            "members": [
+                {
+                    "membership_id": str(gm.membership_id),
+                    "student_id": str(st.student_id),
+                    "registration_no": st.registration_no,
+                    "full_name": u.full_name,
+                    "email": u.email,
+                    "status": gm.status,
+                }
+                for gm, st, u in members_by_gid.get(g.group_id, [])
+            ],
+            "supervisors": [
+                {
+                    "supervisor_assignment_id": str(sa.supervisor_assignment_id),
+                    "faculty_id": str(fp.faculty_id),
+                    "full_name": u.full_name,
+                    "assignment_role": sa.assignment_role,
+                    "status": sa.status,
+                }
+                for sa, fp, u in sups_by_gid.get(g.group_id, [])
+            ],
+        }
+        for g in groups
+    ]
     return {"items": items}
 
 

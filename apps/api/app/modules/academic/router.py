@@ -530,17 +530,23 @@ async def list_registrations(
             return {"items": []}
         stmt = stmt.where(FypRegistration.student_id == actor.student_id)
     rows = (await db.execute(stmt.limit(100))).all()
+    reg_ids = [r.registration_id for r, _rn, _fn in rows]
+    latest_check_by_reg: dict[uuid.UUID, EligibilityCheck] = {}
+    if reg_ids:
+        all_checks = (
+            await db.execute(
+                select(EligibilityCheck)
+                .where(EligibilityCheck.registration_id.in_(reg_ids))
+                .order_by(EligibilityCheck.calculated_at.desc())
+            )
+        ).scalars().all()
+        for chk in all_checks:
+            if chk.registration_id not in latest_check_by_reg:
+                latest_check_by_reg[chk.registration_id] = chk
 
     items = []
     for r, reg_no, full_name in rows:
-        latest_check = (
-            await db.execute(
-                select(EligibilityCheck)
-                .where(EligibilityCheck.registration_id == r.registration_id)
-                .order_by(EligibilityCheck.calculated_at.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        latest_check = latest_check_by_reg.get(r.registration_id)
         items.append(
             {
                 "registration_id": str(r.registration_id),

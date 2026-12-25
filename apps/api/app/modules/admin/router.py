@@ -125,32 +125,33 @@ async def list_users(
     total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
     rows = (await db.execute(stmt.limit(limit).offset(offset))).all()
 
-    items = []
-    for u, registration_no, student_id in rows:
-        rcodes = list(
-            (
-                await db.execute(
-                    select(Role.role_code)
-                    .join(UserRole, UserRole.role_id == Role.role_id)
-                    .where(UserRole.user_id == u.user_id, UserRole.revoked_at.is_(None))
-                )
+    user_ids = [u.user_id for u, _reg_no, _stu_id in rows]
+    roles_by_uid: dict[uuid.UUID, list[str]] = {uid: [] for uid in user_ids}
+    if user_ids:
+        role_rows = (
+            await db.execute(
+                select(UserRole.user_id, Role.role_code)
+                .join(Role, Role.role_id == UserRole.role_id)
+                .where(UserRole.user_id.in_(user_ids), UserRole.revoked_at.is_(None))
             )
-            .scalars()
-            .all()
-        )
-        items.append(
-            {
-                "user_id": str(u.user_id),
-                "student_id": str(student_id) if student_id else None,
-                "registration_no": registration_no,
-                "full_name": u.full_name,
-                "email": u.email,
-                "mobile": u.mobile,
-                "account_status": u.account_status,
-                "roles": sorted(rcodes),
-                "created_at": u.created_at.isoformat(),
-            }
-        )
+        ).all()
+        for uid, rcode in role_rows:
+            roles_by_uid.setdefault(uid, []).append(rcode)
+
+    items = [
+        {
+            "user_id": str(u.user_id),
+            "student_id": str(student_id) if student_id else None,
+            "registration_no": registration_no,
+            "full_name": u.full_name,
+            "email": u.email,
+            "mobile": u.mobile,
+            "account_status": u.account_status,
+            "roles": sorted(roles_by_uid.get(u.user_id, [])),
+            "created_at": u.created_at.isoformat(),
+        }
+        for u, registration_no, student_id in rows
+    ]
     return {"total": total, "items": items}
 
 

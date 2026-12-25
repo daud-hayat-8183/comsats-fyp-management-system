@@ -691,7 +691,7 @@ async def dashboard_analytics(
     max_sup_cap = int(active_policy.supervisor_capacity) if active_policy else 4
 
     # ------------------------------------------------------------------
-    # 1. COORDINATOR / HoD WORKSPACE
+    # 1. COORDINATOR / HoD WORKSPACE (Batched SQL — minimal cross-region RTT)
     # ------------------------------------------------------------------
     if actor.has_any_role(ROLE_COORDINATOR, ROLE_HOD_COMMITTEE):
         all_groups = (
@@ -701,126 +701,74 @@ async def dashboard_analytics(
         active_groups = sum(1 for g in all_groups if g.status in ("active", "finalized"))
         draft_groups_cnt = sum(1 for g in all_groups if g.status == "draft")
 
-        total_students = int(
-            (
-                await db.execute(
-                    select(func.count(Student.student_id)).where(Student.status == "active")
+        counts_row = (
+            await db.execute(
+                select(
+                    select(func.count(Student.student_id))
+                    .where(Student.status == "active")
+                    .scalar_subquery(),
+                    select(func.count(FacultyProfile.faculty_id))
+                    .where(FacultyProfile.is_active.is_(True))
+                    .scalar_subquery(),
+                    select(func.count(FypRegistration.registration_id))
+                    .where(FypRegistration.status == "approved")
+                    .scalar_subquery(),
+                    select(func.count(FypRegistration.registration_id))
+                    .where(FypRegistration.status.in_(("submitted", "under_review")))
+                    .scalar_subquery(),
+                    select(func.count(ProjectIdea.idea_id))
+                    .where(ProjectIdea.status == "approved")
+                    .scalar_subquery(),
+                    select(func.count(ProjectIdea.idea_id))
+                    .where(ProjectIdea.status == "submitted")
+                    .scalar_subquery(),
+                    select(func.count(Proposal.proposal_id))
+                    .where(Proposal.origin == "live")
+                    .scalar_subquery(),
+                    select(func.count(Proposal.proposal_id))
+                    .where(Proposal.origin == "imported")
+                    .scalar_subquery(),
+                    select(func.count(Evaluation.evaluation_id))
+                    .where(Evaluation.locked_at.is_not(None))
+                    .scalar_subquery(),
+                    select(func.count(Evaluation.evaluation_id))
+                    .where(Evaluation.status.in_(("submitted", "locked")))
+                    .scalar_subquery(),
+                    select(func.count(Evaluation.evaluation_id)).scalar_subquery(),
+                    select(func.count(EvaluationSession.session_id))
+                    .where(EvaluationSession.status == "scheduled")
+                    .scalar_subquery(),
+                    select(func.count(EvaluationSession.session_id))
+                    .where(EvaluationSession.status == "completed")
+                    .scalar_subquery(),
+                    select(func.count(SimilarityMatch.match_id))
+                    .where(SimilarityMatch.flagged.is_(True))
+                    .scalar_subquery(),
+                    select(func.count(GroupChangeRequest.request_id))
+                    .where(GroupChangeRequest.status.in_(("submitted", "under_review")))
+                    .scalar_subquery(),
+                    select(func.count(StudentWarning.warning_id)).scalar_subquery(),
                 )
-            ).scalar_one()
-        )
-        total_supervisors = int(
-            (
-                await db.execute(
-                    select(func.count(FacultyProfile.faculty_id)).where(
-                        FacultyProfile.is_active.is_(True)
-                    )
-                )
-            ).scalar_one()
-        )
-        regs_approved = int(
-            (
-                await db.execute(
-                    select(func.count(FypRegistration.registration_id)).where(
-                        FypRegistration.status == "approved"
-                    )
-                )
-            ).scalar_one()
-        )
-        regs_pending = int(
-            (
-                await db.execute(
-                    select(func.count(FypRegistration.registration_id)).where(
-                        FypRegistration.status.in_(("submitted", "under_review"))
-                    )
-                )
-            ).scalar_one()
-        )
-        ideas_approved = int(
-            (
-                await db.execute(
-                    select(func.count(ProjectIdea.idea_id)).where(ProjectIdea.status == "approved")
-                )
-            ).scalar_one()
-        )
-        ideas_pending = int(
-            (
-                await db.execute(
-                    select(func.count(ProjectIdea.idea_id)).where(ProjectIdea.status == "submitted")
-                )
-            ).scalar_one()
-        )
-        proposals_live = int(
-            (
-                await db.execute(
-                    select(func.count(Proposal.proposal_id)).where(Proposal.origin == "live")
-                )
-            ).scalar_one()
-        )
-        proposals_archived = int(
-            (
-                await db.execute(
-                    select(func.count(Proposal.proposal_id)).where(Proposal.origin == "imported")
-                )
-            ).scalar_one()
-        )
-        evals_locked = int(
-            (
-                await db.execute(
-                    select(func.count(Evaluation.evaluation_id)).where(
-                        Evaluation.locked_at.is_not(None)
-                    )
-                )
-            ).scalar_one()
-        )
-        evals_submitted = int(
-            (
-                await db.execute(
-                    select(func.count(Evaluation.evaluation_id)).where(
-                        Evaluation.status.in_(("submitted", "locked"))
-                    )
-                )
-            ).scalar_one()
-        )
-        evals_total = int((await db.execute(select(func.count(Evaluation.evaluation_id)))).scalar_one())
-        sessions_scheduled = int(
-            (
-                await db.execute(
-                    select(func.count(EvaluationSession.session_id)).where(
-                        EvaluationSession.status == "scheduled"
-                    )
-                )
-            ).scalar_one()
-        )
-        sessions_completed = int(
-            (
-                await db.execute(
-                    select(func.count(EvaluationSession.session_id)).where(
-                        EvaluationSession.status == "completed"
-                    )
-                )
-            ).scalar_one()
-        )
-        sim_flagged = int(
-            (
-                await db.execute(
-                    select(func.count(SimilarityMatch.match_id)).where(
-                        SimilarityMatch.flagged.is_(True)
-                    )
-                )
-            ).scalar_one()
-        )
-        pending_cr_cnt = int(
-            (
-                await db.execute(
-                    select(func.count(GroupChangeRequest.request_id)).where(
-                        GroupChangeRequest.status.in_(("submitted", "under_review"))
-                    )
-                )
-            ).scalar_one()
-        )
-        warnings_total = int(
-            (await db.execute(select(func.count(StudentWarning.warning_id)))).scalar_one()
-        )
+            )
+        ).one()
+        (
+            total_students,
+            total_supervisors,
+            regs_approved,
+            regs_pending,
+            ideas_approved,
+            ideas_pending,
+            proposals_live,
+            proposals_archived,
+            evals_locked,
+            evals_submitted,
+            evals_total,
+            sessions_scheduled,
+            sessions_completed,
+            sim_flagged,
+            pending_cr_cnt,
+            warnings_total,
+        ) = [int(v or 0) for v in counts_row]
 
         # Groups by status
         status_order = ("active", "finalized", "draft", "completed", "dissolved")
@@ -833,56 +781,67 @@ async def dashboard_analytics(
             if cnt > 0 or s in ("active", "draft")
         ]
 
-        # Per-group progress comparison & draft group queue
-        groups_progress_comparison: list[dict] = []
-        draft_groups_queue: list[dict] = []
-        for g in all_groups:
-            if g.status == "dissolved":
-                continue
-            m_rows = (
+        # Bulk-load members, primary supervisors & latest progress reports across all non-dissolved groups
+        live_groups = [g for g in all_groups if g.status != "dissolved"]
+        live_gids = [g.group_id for g in live_groups]
+        members_by_gid: dict[uuid.UUID, list] = {gid: [] for gid in live_gids}
+        sup_name_by_gid: dict[uuid.UUID, str] = {}
+        latest_rep_by_gid: dict[uuid.UUID, SupervisorProgressReport] = {}
+
+        if live_gids:
+            m_bulk = (
                 await db.execute(
                     select(GroupMember, Student, User)
                     .join(Student, Student.student_id == GroupMember.student_id)
                     .join(User, User.user_id == Student.user_id)
-                    .where(GroupMember.group_id == g.group_id, GroupMember.left_at.is_(None))
+                    .where(GroupMember.group_id.in_(live_gids), GroupMember.left_at.is_(None))
                     .order_by(Student.registration_no.asc())
                 )
             ).all()
-            sup_name_row = (
+            for gm, st, u in m_bulk:
+                members_by_gid.setdefault(gm.group_id, []).append((gm, st, u))
+
+            sup_bulk = (
                 await db.execute(
-                    select(User.full_name)
-                    .join(FacultyProfile, FacultyProfile.user_id == User.user_id)
-                    .join(
-                        SupervisorAssignment,
-                        SupervisorAssignment.faculty_id == FacultyProfile.faculty_id,
-                    )
+                    select(SupervisorAssignment.group_id, User.full_name)
+                    .join(FacultyProfile, FacultyProfile.faculty_id == SupervisorAssignment.faculty_id)
+                    .join(User, User.user_id == FacultyProfile.user_id)
                     .where(
-                        SupervisorAssignment.group_id == g.group_id,
+                        SupervisorAssignment.group_id.in_(live_gids),
                         SupervisorAssignment.status == "active",
                         SupervisorAssignment.ended_at.is_(None),
                     )
-                    .limit(1)
                 )
-            ).scalar_one_or_none()
-            latest_rep = (
+            ).all()
+            for gid, sname in sup_bulk:
+                sup_name_by_gid.setdefault(gid, sname)
+
+            rep_bulk = (
                 await db.execute(
                     select(SupervisorProgressReport)
-                    .where(SupervisorProgressReport.group_id == g.group_id)
+                    .where(SupervisorProgressReport.group_id.in_(live_gids))
                     .order_by(
                         SupervisorProgressReport.period_end.desc(),
                         SupervisorProgressReport.created_at.desc(),
                     )
-                    .limit(1)
                 )
-            ).scalar_one_or_none()
+            ).scalars().all()
+            for rep in rep_bulk:
+                if rep.group_id not in latest_rep_by_gid:
+                    latest_rep_by_gid[rep.group_id] = rep
 
+        groups_progress_comparison: list[dict] = []
+        draft_groups_queue: list[dict] = []
+        for g in live_groups:
+            m_rows = members_by_gid.get(g.group_id, [])
+            latest_rep = latest_rep_by_gid.get(g.group_id)
             groups_progress_comparison.append(
                 {
                     "group_id": str(g.group_id),
                     "group_code": g.group_code,
                     "title": g.group_title,
                     "status": g.status,
-                    "supervisor_name": sup_name_row or "Unassigned",
+                    "supervisor_name": sup_name_by_gid.get(g.group_id, "Unassigned"),
                     "member_count": len(m_rows),
                     "latest_implementation_pct": float(latest_rep.implementation_pct)
                     if latest_rep
@@ -922,16 +881,23 @@ async def dashboard_analytics(
                 .limit(15)
             )
         ).all()
-        pending_registrations_list = []
-        for reg, st, u, gcode in pending_reg_rows:
-            ec = (
+        preg_ids = [reg.registration_id for reg, _st, _u, _gc in pending_reg_rows]
+        ec_by_reg: dict[uuid.UUID, EligibilityCheck] = {}
+        if preg_ids:
+            ec_bulk = (
                 await db.execute(
                     select(EligibilityCheck)
-                    .where(EligibilityCheck.registration_id == reg.registration_id)
+                    .where(EligibilityCheck.registration_id.in_(preg_ids))
                     .order_by(EligibilityCheck.calculated_at.desc())
-                    .limit(1)
                 )
-            ).scalar_one_or_none()
+            ).scalars().all()
+            for ec_item in ec_bulk:
+                if ec_item.registration_id not in ec_by_reg:
+                    ec_by_reg[ec_item.registration_id] = ec_item
+
+        pending_registrations_list = []
+        for reg, st, u, gcode in pending_reg_rows:
+            ec = ec_by_reg.get(reg.registration_id)
             pending_registrations_list.append(
                 {
                     "registration_id": str(reg.registration_id),
@@ -1054,24 +1020,21 @@ async def dashboard_analytics(
     # 2. TECHNICAL ADMIN WORKSPACE
     # ------------------------------------------------------------------
     if actor.has_role(ROLE_TECH_ADMIN):
-        users_total = int((await db.execute(select(func.count(User.user_id)))).scalar_one())
-        users_active = int(
-            (
-                await db.execute(
-                    select(func.count(User.user_id)).where(User.account_status == "active")
+        t_row = (
+            await db.execute(
+                select(
+                    select(func.count(User.user_id)).scalar_subquery(),
+                    select(func.count(User.user_id))
+                    .where(User.account_status == "active")
+                    .scalar_subquery(),
+                    select(func.count(BackgroundJob.job_id))
+                    .where(BackgroundJob.status.in_(("queued", "retry_scheduled", "running")))
+                    .scalar_subquery(),
+                    select(func.count(AuditLog.audit_id)).scalar_subquery(),
                 )
-            ).scalar_one()
-        )
-        jobs_queued = int(
-            (
-                await db.execute(
-                    select(func.count(BackgroundJob.job_id)).where(
-                        BackgroundJob.status.in_(("queued", "retry_scheduled", "running"))
-                    )
-                )
-            ).scalar_one()
-        )
-        audits_total = int((await db.execute(select(func.count(AuditLog.audit_id)))).scalar_one())
+            )
+        ).one()
+        users_total, users_active, jobs_queued, audits_total = [int(v or 0) for v in t_row]
         return {
             "scope": "institutional",
             "role_view": "tech_admin",
@@ -1107,37 +1070,47 @@ async def dashboard_analytics(
             )
         ).all()
 
-        groups_comparison: list[dict] = []
-        total_supervised_students = 0
-        sup_group_ids: list[uuid.UUID] = []
-        for sa, grp in sa_rows:
-            sup_group_ids.append(grp.group_id)
-            m_rows = (
+        sup_group_ids = [grp.group_id for _sa, grp in sa_rows]
+        sup_members_by_gid: dict[uuid.UUID, list] = {gid: [] for gid in sup_group_ids}
+        sup_reps_by_gid: dict[uuid.UUID, list[SupervisorProgressReport]] = {
+            gid: [] for gid in sup_group_ids
+        }
+        if sup_group_ids:
+            sm_bulk = (
                 await db.execute(
                     select(GroupMember, Student, User)
                     .join(Student, Student.student_id == GroupMember.student_id)
                     .join(User, User.user_id == Student.user_id)
                     .where(
-                        GroupMember.group_id == grp.group_id,
+                        GroupMember.group_id.in_(sup_group_ids),
                         GroupMember.left_at.is_(None),
                         GroupMember.status == "approved",
                     )
                     .order_by(Student.registration_no.asc())
                 )
             ).all()
-            total_supervised_students += len(m_rows)
+            for gm, st, u in sm_bulk:
+                sup_members_by_gid.setdefault(gm.group_id, []).append((gm, st, u))
 
-            reps = (
+            sr_bulk = (
                 await db.execute(
                     select(SupervisorProgressReport)
-                    .where(SupervisorProgressReport.group_id == grp.group_id)
+                    .where(SupervisorProgressReport.group_id.in_(sup_group_ids))
                     .order_by(
                         SupervisorProgressReport.period_end.asc(),
                         SupervisorProgressReport.created_at.asc(),
                     )
                 )
             ).scalars().all()
+            for rep in sr_bulk:
+                sup_reps_by_gid.setdefault(rep.group_id, []).append(rep)
 
+        groups_comparison: list[dict] = []
+        total_supervised_students = 0
+        for sa, grp in sa_rows:
+            m_rows = sup_members_by_gid.get(grp.group_id, [])
+            total_supervised_students += len(m_rows)
+            reps = sup_reps_by_gid.get(grp.group_id, [])
             series = [
                 {
                     "period_label": r.period_end.strftime("%b '%y"),
@@ -1241,19 +1214,24 @@ async def dashboard_analytics(
             )
         ).all()
 
+        sids = [sess.session_id for sess, _gm, _grp, _bm, _rub in sess_rows]
+        ev_by_sid: dict[uuid.UUID, Evaluation] = {}
+        if sids:
+            ev_bulk = (
+                await db.execute(
+                    select(Evaluation).where(
+                        Evaluation.session_id.in_(sids),
+                        Evaluation.evaluator_id == actor.user_id,
+                    )
+                )
+            ).scalars().all()
+            for ev_item in ev_bulk:
+                ev_by_sid.setdefault(ev_item.session_id, ev_item)
+
         assigned_sessions: list[dict] = []
         counts = {"pending": 0, "draft": 0, "submitted": 0, "locked": 0}
         for sess, _gm, grp, bm, rub in sess_rows:
-            ev = (
-                await db.execute(
-                    select(Evaluation)
-                    .where(
-                        Evaluation.session_id == sess.session_id,
-                        Evaluation.evaluator_id == actor.user_id,
-                    )
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            ev = ev_by_sid.get(sess.session_id)
             if ev is None:
                 my_status = "pending"
             elif ev.locked_at is not None or ev.status == "locked":
