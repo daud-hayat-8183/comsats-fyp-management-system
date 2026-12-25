@@ -117,13 +117,16 @@ async def get_academic_configuration(
     ).scalars().all()
     rubrics = (await db.execute(select(Rubric).order_by(Rubric.rubric_name))).scalars().all()
 
+    all_crits = (
+        await db.execute(select(RubricCriterion).order_by(RubricCriterion.sequence))
+    ).scalars().all()
+    crits_by_rubric: dict[uuid.UUID, list[RubricCriterion]] = {}
+    for c in all_crits:
+        crits_by_rubric.setdefault(c.rubric_id, []).append(c)
+
     rubric_items = []
     for r in rubrics:
-        crits = (
-            await db.execute(
-                select(RubricCriterion).where(RubricCriterion.rubric_id == r.rubric_id).order_by(RubricCriterion.sequence)
-            )
-        ).scalars().all()
+        crits = crits_by_rubric.get(r.rubric_id, [])
         rubric_items.append(
             {
                 "rubric_id": str(r.rubric_id),
@@ -149,21 +152,31 @@ async def get_academic_configuration(
             }
         )
 
+    all_phases = (await db.execute(select(SchemePhase))).scalars().all()
+    all_comps = (
+        await db.execute(select(SchemeComponent).order_by(SchemeComponent.sequence))
+    ).scalars().all()
+    all_bands = (
+        await db.execute(select(GradeBand).order_by(GradeBand.minimum_score.desc()))
+    ).scalars().all()
+
+    phases_by_scheme: dict[uuid.UUID, list[SchemePhase]] = {}
+    for p in all_phases:
+        phases_by_scheme.setdefault(p.scheme_id, []).append(p)
+    comps_by_phase: dict[uuid.UUID, list[SchemeComponent]] = {}
+    for comp in all_comps:
+        comps_by_phase.setdefault(comp.scheme_phase_id, []).append(comp)
+    bands_by_phase: dict[uuid.UUID, list[GradeBand]] = {}
+    for band in all_bands:
+        bands_by_phase.setdefault(band.scheme_phase_id, []).append(band)
+
     scheme_items = []
     for s in schemes:
-        phases = (await db.execute(select(SchemePhase).where(SchemePhase.scheme_id == s.scheme_id))).scalars().all()
+        phases = phases_by_scheme.get(s.scheme_id, [])
         phase_list = []
         for p in phases:
-            comps = (
-                await db.execute(
-                    select(SchemeComponent).where(SchemeComponent.scheme_phase_id == p.scheme_phase_id).order_by(SchemeComponent.sequence)
-                )
-            ).scalars().all()
-            bands = (
-                await db.execute(
-                    select(GradeBand).where(GradeBand.scheme_phase_id == p.scheme_phase_id).order_by(GradeBand.minimum_score.desc())
-                )
-            ).scalars().all()
+            comps = comps_by_phase.get(p.scheme_phase_id, [])
+            bands = bands_by_phase.get(p.scheme_phase_id, [])
             phase_list.append(
                 {
                     "scheme_phase_id": str(p.scheme_phase_id),

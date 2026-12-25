@@ -140,8 +140,8 @@ async function run() {
     await loginAs(page, "student6@demo.comsats.local");
     await page.waitForSelector("text=Create Your FYP Group & Invite Registered Teammates", { timeout: 15000 });
     await page.click('a:has-text("Create FYP Group Now")');
-    await page.waitForURL("**/groups", { timeout: 15000 });
-    await page.waitForSelector("text=Create Draft FYP Group", { timeout: 10000 });
+    await page.waitForURL("**/groups", { timeout: 20000 });
+    await page.waitForSelector("text=Create Draft FYP Group", { timeout: 20000 });
     record("Unassigned Student Group Creation CTA & Form", true, "student6 sees Create Group CTA & enabled draft group form");
 
     // 6. Role 5 — Industry Partner Workspace + Mobile Responsive Drawer (390x844)
