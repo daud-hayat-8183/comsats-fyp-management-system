@@ -129,7 +129,7 @@ async function run() {
     await page.goto(`${BASE_URL}/proposals`, { waitUntil: "networkidle" });
     await page.waitForSelector("text=Submit Initial Research Synopsis (IRS)", { timeout: 15000 });
     await page.goto(`${BASE_URL}/results`, { waitUntil: "networkidle" });
-    await page.waitForSelector("text=Ali Student 1 (Demo)", { timeout: 15000 });
+    await page.waitForSelector("text=DEMO-FA23-BBD-001", { timeout: 15000 });
     await page.goto(`${BASE_URL}/rubrics`, { waitUntil: "networkidle" });
     await page.waitForSelector("text=Official Scope Presentation Rubric", { timeout: 15000 });
     const stuRubricText = (await page.textContent("main")) || "";
