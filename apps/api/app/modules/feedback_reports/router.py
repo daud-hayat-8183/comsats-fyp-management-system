@@ -31,7 +31,7 @@ from app.core.rbac import (
     ROLE_SUPERVISOR,
     ROLE_TECH_ADMIN,
 )
-from app.db.models.m01_identity import FacultyProfile, User
+from app.db.models.m01_identity import FacultyProfile, IndustryRepresentative, User
 from app.db.models.m02_academic import (
     AcademicPolicy,
     Batch,
@@ -56,6 +56,7 @@ from app.db.models.m05_milestones import (
     EvaluationSession,
     GroupMilestone,
     GroupPanelAssignment,
+    Panel,
     PanelMember,
     StageDecision,
 )
@@ -595,6 +596,28 @@ async def list_email_outbox(
 # ---------------------------------------------------------------------------
 
 
+def _infer_notification_target(n: Notification) -> tuple[str, str]:
+    """Return (module_key, action_url) for Centralized Notification Center redirect."""
+    if n.module_key and n.action_url:
+        return n.module_key, n.action_url
+    nt = (n.notification_type or "").lower()
+    if "student" in nt or "registration" in nt:
+        return "students", "/students"
+    if "group" in nt or "change_request" in nt:
+        return "groups", "/groups"
+    if "irs" in nt or "proposal" in nt or "similarity" in nt:
+        return "proposals", "/proposals"
+    if "panel" in nt:
+        return "panels", "/panels"
+    if "eval" in nt:
+        return "evaluations", "/evaluations"
+    if "result" in nt or "mark" in nt:
+        return "results", "/results"
+    if "idea" in nt:
+        return "proposals", "/proposals"
+    return "notifications", "/dashboard"
+
+
 @router.get("/notifications")
 async def list_my_notifications(
     actor: AuthenticatedActor = Depends(require_permission("notifications:self")),
@@ -608,18 +631,23 @@ async def list_my_notifications(
             .limit(50)
         )
     ).scalars().all()
-    return [
-        {
-            "notification_id": str(n.notification_id),
-            "notification_type": n.notification_type,
-            "message": n.message,
-            "status": n.status,
-            "group_id": str(n.group_id) if n.group_id else None,
-            "created_at": n.created_at.isoformat(),
-            "read_at": n.read_at.isoformat() if n.read_at else None,
-        }
-        for n in rows
-    ]
+    out = []
+    for n in rows:
+        mod_key, act_url = _infer_notification_target(n)
+        out.append(
+            {
+                "notification_id": str(n.notification_id),
+                "notification_type": n.notification_type,
+                "message": n.message,
+                "module_key": mod_key,
+                "action_url": act_url,
+                "status": n.status,
+                "group_id": str(n.group_id) if n.group_id else None,
+                "created_at": n.created_at.isoformat(),
+                "read_at": n.read_at.isoformat() if n.read_at else None,
+            }
+        )
+    return out
 
 
 @router.post("/notifications/{notification_id}/read")
@@ -971,23 +999,106 @@ async def dashboard_analytics(
             for cr, gcode in pending_cr_rows
         ]
 
+        extra_stats = (
+            await db.execute(
+                select(
+                    select(func.count(Batch.batch_id)).scalar_subquery(),
+                    select(func.count(Panel.panel_id)).scalar_subquery(),
+                    select(func.count(IndustryRepresentative.representative_id)).scalar_subquery(),
+                    select(func.count(Proposal.proposal_id))
+                    .where(Proposal.origin == "live", Proposal.outcome == "accepted")
+                    .scalar_subquery(),
+                    select(func.count(Proposal.proposal_id))
+                    .where(Proposal.origin == "live", Proposal.outcome == "rejected")
+                    .scalar_subquery(),
+                    select(func.count(Proposal.proposal_id))
+                    .where(Proposal.origin == "live", Proposal.outcome.in_(("draft", "submitted")))
+                    .scalar_subquery(),
+                    select(func.count(func.distinct(GroupMilestone.group_id)))
+                    .join(
+                        GroupPanelAssignment,
+                        GroupPanelAssignment.group_milestone_id == GroupMilestone.group_milestone_id,
+                    )
+                    .where(GroupPanelAssignment.ended_at.is_(None))
+                    .scalar_subquery(),
+                )
+            )
+        ).one()
+        (
+            total_batches,
+            total_panels,
+            total_industry_partners,
+            proposals_accepted,
+            proposals_rejected,
+            proposals_pending,
+            panel_assigned_groups,
+        ) = [int(v or 0) for v in extra_stats]
+        panel_unassigned_groups = max(0, active_groups - panel_assigned_groups)
+
+        # Students & groups per batch for Section 3.3 charts
+        batches_all = (await db.execute(select(Batch).order_by(Batch.start_date.desc()))).scalars().all()
+        stu_by_batch = dict(
+            (
+                await db.execute(
+                    select(Student.batch_id, func.count(Student.student_id))
+                    .where(Student.status == "active")
+                    .group_by(Student.batch_id)
+                )
+            ).all()
+        )
+        grp_by_batch = dict(
+            (
+                await db.execute(
+                    select(FypGroup.batch_id, func.count(FypGroup.group_id))
+                    .where(FypGroup.status != "dissolved")
+                    .group_by(FypGroup.batch_id)
+                )
+            ).all()
+        )
+        batch_breakdown = [
+            {
+                "batch_code": b.batch_code,
+                "students": int(stu_by_batch.get(b.batch_id, 0)),
+                "groups": int(grp_by_batch.get(b.batch_id, 0)),
+            }
+            for b in batches_all
+        ]
+
         return {
             "scope": "institutional",
             "role_view": "coordinator",
             "unread_notifications": unread_notifs,
             "target_pct": target_pct,
             "kpis": {
+                "total_batches": total_batches,
                 "total_groups": total_groups,
                 "active_groups": active_groups,
                 "draft_groups": draft_groups_cnt,
                 "total_students": total_students,
+                "total_registered_students": total_students,
+                "total_eligible_students": total_students,
+                "total_panels": total_panels,
+                "total_faculty_members": total_supervisors,
                 "total_supervisors": total_supervisors,
+                "total_industry_partners": total_industry_partners,
+                "pending_proposals": proposals_pending,
+                "pending_evaluations": sessions_scheduled,
                 "pending_registrations": regs_pending,
                 "pending_ideas": ideas_pending,
                 "flagged_similarity": sim_flagged,
                 "pending_change_requests": pending_cr_cnt,
             },
+            "batch_breakdown": batch_breakdown,
             "groups_by_status": groups_by_status,
+            "proposals_by_status": [
+                {"status": "Accepted", "count": proposals_accepted},
+                {"status": "Pending", "count": proposals_pending},
+                {"status": "Rejected (≥70%)", "count": proposals_rejected},
+            ],
+            "panel_allocation_stats": [
+                {"status": "Panel Assigned", "count": panel_assigned_groups},
+                {"status": "Awaiting Panel", "count": panel_unassigned_groups},
+            ],
             "groups_progress_comparison": groups_progress_comparison,
             "evaluation_pipeline": [
                 {"stage": "Scheduled", "count": sessions_scheduled},

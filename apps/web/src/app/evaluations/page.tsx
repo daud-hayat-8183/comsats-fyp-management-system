@@ -200,12 +200,13 @@ export default function EvaluationsPage() {
   const activeRubric = scoringSession
     ? rubrics.find((r) => r.rubric_id === scoringSession.rubric_id || r.rubric_name === scoringSession.rubric_name)
     : undefined;
+  const liveTotalMarks = Object.values(scoreValues).reduce((sum, v) => sum + (Number(v) || 0), 0);
 
   return (
     <PortalShell>
       <PageHeader
-        title="Milestones, Panels & Rubric Evaluations"
-        subtitle="FYP-0 Scope (/15), FYP-I Technical (/25, UI/UX out of scope), Poster, FYP-II Industrial (/50), COI hard guards, lock/audited unlock, and committee decisions."
+        title="Evaluation Management"
+        subtitle="Rubric-based evaluation for Panel Members and Supervisors with automatic total calculation, criterion max-mark validation, feedback remarks, and lock controls."
       />
 
       {error && <AlertBanner tone="error" message={error} onDismiss={() => setError(null)} />}
@@ -216,8 +217,8 @@ export default function EvaluationsPage() {
       ) : (
         <div className="space-y-8">
           <section className="space-y-3">
-            <h2 className="text-base font-semibold text-navy-900 dark:text-white">
-              Scheduled Evaluation Sessions ({sessions.length})
+            <h2 className="text-base font-semibold text-[#172033] dark:text-white">
+              Assigned Evaluation Sessions ({sessions.length})
             </h2>
             <DataTable
               rows={sessions}
@@ -318,6 +319,14 @@ export default function EvaluationsPage() {
         onClose={() => setScoringSession(null)}
       >
         <form onSubmit={submitEvaluationScores} className="space-y-3">
+          {activeRubric && (
+            <div className="flex items-center justify-between rounded-xl bg-[#EDE9FE]/60 px-4 py-2.5 text-xs font-semibold text-[#4F46E5] dark:bg-indigo-950/60 dark:text-indigo-300">
+              <span>Auto-Calculated Total Marks</span>
+              <span className="text-sm font-bold">
+                {liveTotalMarks.toFixed(1)} / {activeRubric.total_max_marks}
+              </span>
+            </div>
+          )}
           {activeRubric ? (
             activeRubric.criteria.map((c) => (
               <div key={c.criterion_id} className="rounded border border-slate-200 p-3 dark:border-slate-800">

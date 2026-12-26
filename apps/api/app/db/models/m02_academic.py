@@ -7,6 +7,8 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    CHAR,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -35,6 +37,7 @@ from app.db.models.common import (
     REGISTRATION_STATUSES,
     STUDENT_STATUSES,
     VERIFICATION_STATUSES,
+    CreatedAtCol,
     OptimisticConcurrencyMixin,
     TimestampNullable,
     UUIDPk,
@@ -173,7 +176,43 @@ class Student(Base):
         UUID(as_uuid=True), ForeignKey("batches.batch_id", ondelete="RESTRICT"), nullable=False
     )
     specialization: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    completed_credit_hours: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+
+
+class StudentSelfRegistration(Base):
+    """Supervisor-initiated student self-registration & 19-credit eligibility gate (Section 2.1)."""
+
+    __tablename__ = "student_self_registrations"
+    __table_args__ = (
+        CheckConstraint("completed_credit_hours >= 0", name="self_reg_credits_nonneg"),
+        CheckConstraint(
+            "status IN ('ineligible', 'eligible_pending_password', 'completed')",
+            name="self_reg_status_valid",
+        ),
+        Index("ix_student_self_reg_status", "status", "created_at"),
+    )
+
+    intake_id: Mapped[UUIDPk]
+    full_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    email: Mapped[str] = mapped_column(String(254), nullable=False)
+    registration_no: Mapped[str] = mapped_column(String(40), nullable=False)
+    completed_credit_hours: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    batch_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("batches.batch_id", ondelete="RESTRICT"), nullable=False
+    )
+    invited_by_supervisor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True
+    )
+    is_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    setup_token_hash: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
+    token_expires_at: Mapped[TimestampNullable]
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True
+    )
+    created_at: Mapped[CreatedAtCol]
+    completed_at: Mapped[TimestampNullable]
 
 
 class Course(Base):

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { CheckCircle2, FileSearch, ShieldAlert, Sliders } from "lucide-react";
 import { ApiError, apiRequest, unwrapList } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { PortalShell } from "@/components/layout/PortalShell";
@@ -12,84 +13,60 @@ import {
   StatusBadge,
 } from "@/components/ui/Primitives";
 
-interface ProposalItem {
+interface ProposalOverviewRow {
   proposal_id: string;
-  origin: string;
-  outcome: string;
-  historical_batch: string | null;
-  original_proposal_date: string | null;
-  latest_version?: {
-    proposal_version_id: string;
-    version_no: number;
-    title: string;
-  } | null;
-}
-
-interface GroupItem {
   group_id: string;
   group_code: string;
-}
-
-interface SelfSearchResult {
-  match_rank: number;
-  title: string;
+  group_name: string;
+  group_members: string[];
   batch_code: string;
-  original_year: number | null;
+  project_title: string;
+  summary: string;
+  submitted_at: string;
   similarity_pct: number;
-  flagged_high_similarity: boolean;
-  reuse_locked_until: string | null;
+  status: string;
 }
 
-interface SimilarityRunItem {
-  run_id: string;
-  search_kind: string;
-  status: string;
-  requested_at: string;
-  matches: Array<{
-    match_id: string;
+interface GroupLite {
+  group_id: string;
+  group_code: string;
+  group_title: string;
+}
+
+interface IrsResult {
+  proposal_id: string;
+  decision: "accepted" | "rejected";
+  passed: boolean;
+  similarity_pct: number;
+  threshold_pct: number;
+  message: string;
+  top_matches: Array<{
+    rank: number;
     matched_title: string;
+    historical_batch: string;
     similarity_pct: number;
     flagged: boolean;
-    lock_until: string | null;
   }>;
 }
 
 export default function ProposalsPage() {
   const { user, hasPermission } = useAuth();
-  const [proposals, setProposals] = useState<ProposalItem[]>([]);
-  const [groups, setGroups] = useState<GroupItem[]>([]);
-  const [simRuns, setSimRuns] = useState<SimilarityRunItem[]>([]);
-  const [selectedGroupId, setSelectedGroupId] = useState("");
+  const isCoordinator = hasPermission("similarity:manage");
+  const canSubmitIrs = hasPermission("proposals:write");
 
-  // Student draft self-search
-  const [searchTitle, setSearchTitle] = useState("");
-  const [searchAbstract, setSearchAbstract] = useState("");
-  const [selfResults, setSelfResults] = useState<SelfSearchResult[] | null>(null);
-  const [selfDisclaimer, setSelfDisclaimer] = useState<string>("");
+  const [proposals, setProposals] = useState<ProposalOverviewRow[]>([]);
+  const [thresholdPct, setThresholdPct] = useState<number>(70);
+  const [newThreshold, setNewThreshold] = useState<string>("70");
+  const [myGroups, setMyGroups] = useState<GroupLite[]>([]);
 
-  // FYP-0 Scope submission
-  const [scopeTitle, setScopeTitle] = useState("");
-  const [scopeProblem, setScopeProblem] = useState("");
-  const [scopeData, setScopeData] = useState("");
-  const [scopeMethods, setScopeMethods] = useState("");
-  const [scopeDeliverables, setScopeDeliverables] = useState("");
-  const [scopeObj1, setScopeObj1] = useState("");
-  const [scopeObj2, setScopeObj2] = useState("");
+  // Student IRS submission form
+  const [groupId, setGroupId] = useState("");
+  const [title, setTitle] = useState("");
+  const [summary, setSummary] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [irsResult, setIrsResult] = useState<IrsResult | null>(null);
 
-  // Live proposal version submission
-  const [propTitle, setPropTitle] = useState("");
-  const [propSummary, setPropSummary] = useState("");
-
-  // Archive import (Coordinator)
-  const [archTitle, setArchTitle] = useState("");
-  const [archSummary, setArchSummary] = useState("");
-  const [archBatch, setArchBatch] = useState("FA22-BBD");
-  const [archDate, setArchDate] = useState("2024-05-15");
-  const [archRef, setArchRef] = useState("DMS-Archive-2024");
-
-  const [formalOutput, setFormalOutput] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -97,468 +74,286 @@ export default function ProposalsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [list, grpList, runs] = await Promise.all([
-        apiRequest<{ items: ProposalItem[] } | ProposalItem[]>("/api/v1/proposals")
-          .then(unwrapList)
-          .catch(() => []),
-        hasPermission("groups:read")
-          ? apiRequest<{ items: GroupItem[] } | GroupItem[]>("/api/v1/groups")
-              .then(unwrapList)
-              .catch(() => [])
-          : Promise.resolve([]),
-        hasPermission("similarity:manage")
-          ? apiRequest<SimilarityRunItem[]>("/api/v1/similarity/runs").catch(() => [])
+      const [ov, grps] = await Promise.all([
+        apiRequest<{ threshold_pct: number; items: ProposalOverviewRow[] }>(
+          "/api/v1/proposals/overview"
+        ),
+        canSubmitIrs
+          ? apiRequest<{ items: GroupLite[] }>("/api/v1/groups").then(unwrapList).catch(() => [])
           : Promise.resolve([]),
       ]);
-      setProposals(list);
-      setGroups(grpList);
-      setSimRuns(Array.isArray(runs) ? runs : []);
-      if (grpList.length > 0 && !selectedGroupId) {
-        setSelectedGroupId(grpList[0].group_id);
-      }
+      setProposals(ov.items || []);
+      setThresholdPct(ov.threshold_pct ?? 70);
+      setNewThreshold(String(ov.threshold_pct ?? 70));
+      setMyGroups(grps);
+      if (grps.length > 0 && !groupId) setGroupId(grps[0].group_id);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to load proposals.");
+      setError(err instanceof ApiError ? err.message : "Failed to load IRS / proposals.");
     } finally {
       setLoading(false);
     }
-  }, [hasPermission, selectedGroupId]);
+  }, [canSubmitIrs, groupId]);
 
   useEffect(() => {
-    if (!user) return;
-    void load();
+    if (user) void load();
   }, [user, load]);
 
-  const submitScope = async (e: React.FormEvent) => {
+  const submitIrs = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedGroupId) return;
+    if (!groupId) return;
     setError(null);
+    setIrsResult(null);
+    setSubmitting(true);
     try {
-      await apiRequest(`/api/v1/groups/${selectedGroupId}/scopes`, {
+      const res = await apiRequest<IrsResult>("/api/v1/proposals/submit-irs", {
         method: "POST",
         body: {
-          title: scopeTitle.trim(),
-          problem_statement: scopeProblem.trim(),
-          data_description: scopeData.trim(),
-          methods: scopeMethods.trim(),
-          expected_deliverables: scopeDeliverables.trim(),
-          objectives: [scopeObj1.trim(), scopeObj2.trim()].filter(Boolean),
-          submit_now: true,
+          group_id: groupId,
+          title: title.trim(),
+          summary: summary.trim(),
         },
       });
-      setScopeTitle("");
-      setScopeProblem("");
-      setScopeData("");
-      setScopeMethods("");
-      setScopeDeliverables("");
-      setScopeObj1("");
-      setScopeObj2("");
-      setNotice("FYP-0 Scope version recorded and submitted cleanly.");
+      setIrsResult(res);
+      if (res.passed) {
+        setTitle("");
+        setSummary("");
+      }
       await load();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Scope submission failed.");
-    }
-  };
-
-  const submitProposal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedGroupId) return;
-    setError(null);
-    try {
-      await apiRequest("/api/v1/proposals", {
-        method: "POST",
-        body: {
-          group_id: selectedGroupId,
-          title: propTitle.trim(),
-          summary: propSummary.trim(),
-          submit_now: true,
-        },
-      });
-      setPropTitle("");
-      setPropSummary("");
-      setNotice("Live proposal version submitted and queued for embedding.");
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Proposal submission failed.");
-    }
-  };
-
-  const importArchive = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    try {
-      await apiRequest("/api/v1/proposals/archive", {
-        method: "POST",
-        body: {
-          title: archTitle.trim(),
-          summary: archSummary.trim(),
-          historical_batch: archBatch.trim(),
-          original_proposal_date: archDate || null,
-          source_reference: archRef.trim(),
-        },
-      });
-      setArchTitle("");
-      setArchSummary("");
-      setNotice("Historical archive proposal imported for 3-year reuse lock comparisons.");
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Archive import failed.");
-    }
-  };
-
-  const runSelfSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSearching(true);
-    setError(null);
-    try {
-      const res = await apiRequest<{
-        disclaimer: string;
-        provider_used: string;
-        results: SelfSearchResult[];
-      }>("/api/v1/similarity/self-search", {
-        method: "POST",
-        body: { title: searchTitle.trim(), abstract_text: searchAbstract.trim(), top_k: 5 },
-      });
-      setSelfResults(res.results);
-      setSelfDisclaimer(`${res.disclaimer} (Provider: ${res.provider_used})`);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Self-search failed.");
+      setError(err instanceof ApiError ? err.message : "IRS submission failed.");
     } finally {
-      setSearching(false);
+      setSubmitting(false);
     }
   };
 
-  const runFormalCheck = async (proposalVersionId: string) => {
-    setError(null);
-    setFormalOutput(null);
-    try {
-      const res = await apiRequest<{
-        run_id: string;
-        provider_used: string;
-        threshold_pct: number;
-        reuse_lock_years: number;
-        disclaimer: string;
-        matches: Array<{ matched_title: string; similarity_pct: number; flagged: boolean }>;
-      }>("/api/v1/similarity/formal-check", {
-        method: "POST",
-        body: { search_kind: "formal_proposal", proposal_version_id: proposalVersionId, top_k: 5 },
-      });
-      const flaggedCount = res.matches.filter((m) => m.flagged).length;
-      setFormalOutput(
-        `Run ${res.run_id.slice(0, 8)} completed (${res.provider_used}): ${res.matches.length} matches checked against ≥${res.threshold_pct}% / ${res.reuse_lock_years}-year lock (${flaggedCount} flagged). ${res.disclaimer}`
-      );
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Formal similarity check failed.");
-    }
-  };
-
-  const recordOverride = async (matchId: string, decision: "allow_reuse" | "reject_reuse") => {
+  const updateThreshold = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
     try {
-      await apiRequest(`/api/v1/similarity/matches/${matchId}/override`, {
-        method: "POST",
-        body: { decision, reason: `Coordinator similarity review decision (${decision})` },
+      const res = await apiRequest<{ threshold_pct: number }>("/api/v1/proposals/threshold", {
+        method: "PATCH",
+        body: {
+          threshold_pct: Number(newThreshold),
+          reason: "Coordinator updated departmental IRS similarity threshold",
+        },
       });
-      setNotice(`Similarity match override recorded (${decision}).`);
-      await load();
+      setThresholdPct(res.threshold_pct);
+      setNotice(`Similarity rejection threshold updated to ${res.threshold_pct}%.`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Override failed.");
+      setError(err instanceof ApiError ? err.message : "Failed to update threshold.");
     }
   };
 
   return (
     <PortalShell>
       <PageHeader
-        title="Scopes, Proposals & Semantic Similarity"
-        subtitle="FYP-0 Scopes (~500 words), live & historical archive proposals, and pgvector 1536-dim cosine similarity checking (≥75% flag, 3-year reuse lock; distinct from Turnitin)."
+        title="IRS / Proposal Management & Similarity Check"
+        subtitle={`Automated similarity screening against previously stored proposals. Active departmental policy rejects submissions at or above ${thresholdPct}% similarity.`}
       />
 
       {error && <AlertBanner tone="error" message={error} onDismiss={() => setError(null)} />}
       {notice && <AlertBanner tone="success" message={notice} onDismiss={() => setNotice(null)} />}
-      {formalOutput && (
-        <AlertBanner
-          tone="info"
-          title="Formal Similarity Run Complete"
-          message={formalOutput}
-          onDismiss={() => setFormalOutput(null)}
-        />
-      )}
 
       {loading ? (
         <LoadingState />
       ) : (
         <div className="space-y-8">
-          {/* Student Metadata-Only Self-Service Similarity Check */}
-          {hasPermission("similarity:self_search") && (
-            <section className="portal-card p-5">
-              <h2 className="text-sm font-semibold text-navy-900 dark:text-white">
-                Draft Proposal Originality Check (Metadata-Only Archive Search)
-              </h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Compares your draft concept against historical FYP archives using pgvector embeddings.
-                Private student names and full texts are strictly excluded.
-              </p>
-              <form onSubmit={runSelfSearch} className="mt-3 space-y-3">
-                <div>
-                  <label className="form-label">Draft Title</label>
-                  <input
-                    required
-                    minLength={3}
-                    className="form-input"
-                    value={searchTitle}
-                    onChange={(e) => setSearchTitle(e.target.value)}
-                    placeholder="Enter your proposed FYP title"
-                  />
+          {/* Student IRS Submission & Instant 70% Similarity Check */}
+          {canSubmitIrs && (
+            <section id="submit" className="portal-card p-6">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <FileSearch className="h-4 w-4 text-[#4F46E5]" />
+                  <h2 className="text-[15.5px] font-semibold text-[#172033] dark:text-white">
+                    Submit Initial Research Synopsis (IRS)
+                  </h2>
                 </div>
-                <div>
-                  <label className="form-label">Draft Abstract / Problem Statement</label>
-                  <textarea
-                    required
-                    minLength={15}
-                    rows={3}
-                    className="form-input"
-                    value={searchAbstract}
-                    onChange={(e) => setSearchAbstract(e.target.value)}
-                    placeholder="Describe the business problem, data source, and analytical methods..."
-                  />
-                </div>
-                <button type="submit" disabled={searching} className="btn-primary">
-                  {searching ? "Computing Vector Similarity..." : "Check Against Archive"}
-                </button>
-              </form>
+                <span className="rounded-full bg-[#EDE9FE] px-3 py-0.5 text-xs font-semibold text-[#4F46E5] dark:bg-indigo-950 dark:text-indigo-300">
+                  Policy Limit: &lt; {thresholdPct}% Similarity Required
+                </span>
+              </div>
 
-              {selfResults && (
-                <div className="mt-5 space-y-3">
-                  <AlertBanner tone="warning" message={selfDisclaimer} />
-                  <DataTable
-                    rows={selfResults}
-                    rowKey={(r) => `${r.match_rank}-${r.title}`}
-                    emptyTitle="No matching archived proposals"
-                    emptyDescription="No historical records matched this draft."
-                    columns={[
-                      { header: "Rank", render: (r) => `#${r.match_rank}` },
-                      { header: "Archived Title", render: (r) => <span className="font-medium">{r.title}</span> },
-                      { header: "Batch / Year", render: (r) => `${r.batch_code} (${r.original_year || "N/A"})` },
-                      { header: "Cosine Similarity", render: (r) => `${r.similarity_pct.toFixed(2)}%` },
-                      {
-                        header: "3-Year Reuse Lock",
-                        render: (r) =>
-                          r.flagged_high_similarity ? (
-                            <StatusBadge status="fail" label={`Flagged (until ${r.reuse_locked_until || "review"})`} />
-                          ) : (
-                            <StatusBadge status="pass" label="Below Flag" />
-                          ),
-                      },
-                    ]}
-                  />
+              {myGroups.length === 0 ? (
+                <p className="text-xs text-[#718096]">
+                  Create or join an FYP group first under <strong>Group Management</strong> before submitting an IRS.
+                </p>
+              ) : (
+                <form onSubmit={submitIrs} className="space-y-3.5">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="form-label">Your FYP Group</label>
+                      <select
+                        className="form-input"
+                        value={groupId}
+                        onChange={(e) => setGroupId(e.target.value)}
+                      >
+                        {myGroups.map((g) => (
+                          <option key={g.group_id} value={g.group_id}>
+                            {g.group_code}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="form-label">Project Title</label>
+                      <input
+                        required
+                        minLength={5}
+                        className="form-input"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        placeholder="Enter your proposed FYP project title"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="form-label">
+                      IRS Abstract, Problem Statement &amp; Methodology
+                    </label>
+                    <textarea
+                      required
+                      minLength={20}
+                      rows={4}
+                      className="form-input"
+                      value={summary}
+                      onChange={(e) => setSummary(e.target.value)}
+                      placeholder="Describe the business problem, dataset, analytical methodology, and expected deliverables..."
+                    />
+                  </div>
+                  <button type="submit" disabled={submitting} className="btn-primary">
+                    {submitting ? "Checking Similarity & Submitting..." : "Run Similarity Check & Submit IRS"}
+                  </button>
+                </form>
+              )}
+
+              {irsResult && (
+                <div
+                  className={`mt-5 rounded-xl border p-4 text-xs ${
+                    irsResult.passed
+                      ? "border-emerald-200 bg-[#DDF7EE]/60 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+                      : "border-rose-200 bg-rose-50/90 text-rose-950 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-semibold">
+                      {irsResult.passed ? (
+                        <CheckCircle2 className="h-4 w-4 text-[#047857]" />
+                      ) : (
+                        <ShieldAlert className="h-4 w-4 text-rose-600" />
+                      )}
+                      <span>
+                        Decision: {irsResult.decision.toUpperCase()} — Similarity Score:{" "}
+                        {irsResult.similarity_pct.toFixed(1)}% (Limit: {irsResult.threshold_pct}%)
+                      </span>
+                    </div>
+                    <StatusBadge status={irsResult.decision} />
+                  </div>
+                  <p className="mt-1.5 leading-relaxed">{irsResult.message}</p>
+                  {irsResult.top_matches.length > 0 && (
+                    <div className="mt-3 space-y-1 border-t border-black/10 pt-2">
+                      <p className="font-semibold">Top Matched Stored Proposals:</p>
+                      {irsResult.top_matches.map((m) => (
+                        <p key={m.rank}>
+                          #{m.rank}: <strong>{m.matched_title}</strong> ({m.historical_batch}) —{" "}
+                          <strong>{m.similarity_pct.toFixed(1)}%</strong>
+                        </p>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </section>
           )}
 
-          {/* Student / Group Scope & Proposal Submission Forms */}
-          {(hasPermission("scopes:write") || hasPermission("proposals:write")) && groups.length > 0 && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              {hasPermission("scopes:write") && (
-                <section className="portal-card p-5">
-                  <h2 className="text-sm font-semibold text-navy-900 dark:text-white">
-                    Submit FYP-0 Scope Version (Section B)
-                  </h2>
-                  <form onSubmit={submitScope} className="mt-3 space-y-2.5">
-                    <div>
-                      <label className="form-label">Group</label>
-                      <select className="form-input" value={selectedGroupId} onChange={(e) => setSelectedGroupId(e.target.value)}>
-                        {groups.map((g) => (
-                          <option key={g.group_id} value={g.group_id}>{g.group_code}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="form-label">Scope Title</label>
-                      <input required minLength={5} className="form-input" value={scopeTitle} onChange={(e) => setScopeTitle(e.target.value)} />
-                    </div>
-                    <div>
-                      <label className="form-label">Problem Statement</label>
-                      <textarea required minLength={10} rows={2} className="form-input" value={scopeProblem} onChange={(e) => setScopeProblem(e.target.value)} />
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <div>
-                        <label className="form-label">Data Description</label>
-                        <input required minLength={5} className="form-input" value={scopeData} onChange={(e) => setScopeData(e.target.value)} />
-                      </div>
-                      <div>
-                        <label className="form-label">Analytical Methods</label>
-                        <input required minLength={5} className="form-input" value={scopeMethods} onChange={(e) => setScopeMethods(e.target.value)} />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="form-label">Expected Deliverables</label>
-                      <input required minLength={5} className="form-input" value={scopeDeliverables} onChange={(e) => setScopeDeliverables(e.target.value)} />
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <div>
-                        <label className="form-label">Objective 1</label>
-                        <input required minLength={5} className="form-input" value={scopeObj1} onChange={(e) => setScopeObj1(e.target.value)} />
-                      </div>
-                      <div>
-                        <label className="form-label">Objective 2</label>
-                        <input required minLength={5} className="form-input" value={scopeObj2} onChange={(e) => setScopeObj2(e.target.value)} />
-                      </div>
-                    </div>
-                    <button type="submit" className="btn-primary">Submit Scope Version</button>
-                  </form>
-                </section>
-              )}
-
-              {hasPermission("proposals:write") && (
-                <section className="portal-card p-5">
-                  <h2 className="text-sm font-semibold text-navy-900 dark:text-white">
-                    Submit Live Proposal Version
-                  </h2>
-                  <form onSubmit={submitProposal} className="mt-3 space-y-3">
-                    <div>
-                      <label className="form-label">Group</label>
-                      <select className="form-input" value={selectedGroupId} onChange={(e) => setSelectedGroupId(e.target.value)}>
-                        {groups.map((g) => (
-                          <option key={g.group_id} value={g.group_id}>{g.group_code}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="form-label">Proposal Title</label>
-                      <input required minLength={5} className="form-input" value={propTitle} onChange={(e) => setPropTitle(e.target.value)} />
-                    </div>
-                    <div>
-                      <label className="form-label">Executive Summary / Abstract</label>
-                      <textarea required minLength={20} rows={5} className="form-input" value={propSummary} onChange={(e) => setPropSummary(e.target.value)} />
-                    </div>
-                    <button type="submit" className="btn-primary">Submit Proposal Version</button>
-                  </form>
-                </section>
-              )}
-            </div>
-          )}
-
-          {/* Coordinator Historical Archive Import */}
-          {hasPermission("proposals:archive_manage") && (
-            <section className="portal-card p-5">
-              <h2 className="text-sm font-semibold text-navy-900 dark:text-white">
-                Import Historical Archived Proposal (For 3-Year Reuse Lock Pool)
-              </h2>
-              <form onSubmit={importArchive} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="sm:col-span-2">
-                  <label className="form-label">Archived Title</label>
-                  <input required minLength={5} className="form-input" value={archTitle} onChange={(e) => setArchTitle(e.target.value)} />
-                </div>
+          {/* Coordinator Configurable Similarity Threshold */}
+          {isCoordinator && (
+            <section id="threshold" className="portal-card p-6">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
                 <div>
-                  <label className="form-label">Historical Batch</label>
-                  <input required className="form-input" value={archBatch} onChange={(e) => setArchBatch(e.target.value)} />
+                  <div className="flex items-center gap-2">
+                    <Sliders className="h-4 w-4 text-[#4F46E5]" />
+                    <h2 className="text-[15px] font-semibold text-[#172033] dark:text-white">
+                      Configurable Similarity Rejection Threshold
+                    </h2>
+                  </div>
+                  <p className="mt-0.5 text-xs text-[#718096]">
+                    Proposals matching ≥ {thresholdPct}% against prior records are automatically rejected; below {thresholdPct}% proceed to acceptance.
+                  </p>
                 </div>
-                <div>
-                  <label className="form-label">Original Proposal Date</label>
-                  <input type="date" className="form-input" value={archDate} onChange={(e) => setArchDate(e.target.value)} />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="form-label">Source Reference</label>
-                  <input required className="form-input" value={archRef} onChange={(e) => setArchRef(e.target.value)} />
-                </div>
-                <div className="sm:col-span-3">
-                  <label className="form-label">Archived Abstract / Summary</label>
-                  <textarea required minLength={15} rows={2} className="form-input" value={archSummary} onChange={(e) => setArchSummary(e.target.value)} />
-                </div>
-                <div>
-                  <button type="submit" className="btn-secondary">Import to Archive</button>
-                </div>
-              </form>
+                <form onSubmit={updateThreshold} className="flex items-end gap-2">
+                  <div>
+                    <label className="form-label">Threshold (%)</label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={99}
+                      step="1"
+                      className="form-input w-28"
+                      value={newThreshold}
+                      onChange={(e) => setNewThreshold(e.target.value)}
+                    />
+                  </div>
+                  <button type="submit" className="btn-primary">
+                    Update Policy
+                  </button>
+                </form>
+              </div>
             </section>
           )}
 
-          {/* Proposals Registry */}
+          {/* Structured Proposals List */}
           <section className="space-y-3">
-            <h2 className="text-base font-semibold text-navy-900 dark:text-white">
-              Live &amp; Historical Archive Proposals ({proposals.length})
+            <h2 className="text-base font-semibold text-[#172033] dark:text-white">
+              Submitted IRS / Proposals ({proposals.length})
             </h2>
             <DataTable
               rows={proposals}
               rowKey={(p) => p.proposal_id}
+              emptyTitle="No proposals submitted yet"
+              emptyDescription="Submitted IRS records and their similarity scores will appear here."
               columns={[
-                { header: "Title", render: (p) => <span className="font-medium">{p.latest_version?.title || p.proposal_id.slice(0, 8)}</span> },
-                { header: "Origin", render: (p) => <StatusBadge status={p.origin === "imported" ? "draft" : "active"} label={p.origin} /> },
-                { header: "Original Date", render: (p) => p.original_proposal_date || p.historical_batch || "Live" },
-                { header: "Outcome", render: (p) => <StatusBadge status={p.outcome} /> },
                 {
-                  header: "Similarity",
-                  render: (p) =>
-                    hasPermission("similarity:manage") && p.latest_version?.proposal_version_id ? (
-                      <button
-                        type="button"
-                        onClick={() => void runFormalCheck(p.latest_version!.proposal_version_id)}
-                        className="btn-secondary px-2.5 py-1 text-xs"
-                      >
-                        Run Formal Check
-                      </button>
-                    ) : (
-                      <span className="text-xs text-slate-400">—</span>
-                    ),
+                  header: "Group ID & Name",
+                  render: (p) => (
+                    <div>
+                      <p className="font-semibold text-[#4F46E5] dark:text-indigo-300">{p.group_code}</p>
+                      <p className="text-xs text-[#718096]">{p.batch_code}</p>
+                    </div>
+                  ),
                 },
+                {
+                  header: "Project Title & Members",
+                  render: (p) => (
+                    <div>
+                      <p className="font-semibold text-[#172033] dark:text-white">{p.project_title}</p>
+                      <p className="mt-0.5 text-xs text-[#718096]">
+                        {p.group_members.join(", ") || "—"}
+                      </p>
+                    </div>
+                  ),
+                },
+                {
+                  header: "Submission Date",
+                  render: (p) => new Date(p.submitted_at).toLocaleDateString(),
+                },
+                {
+                  header: "Similarity %",
+                  render: (p) => (
+                    <span
+                      className={`font-semibold ${
+                        p.similarity_pct >= thresholdPct
+                          ? "text-rose-600 dark:text-rose-400"
+                          : "text-[#047857] dark:text-emerald-400"
+                      }`}
+                    >
+                      {p.similarity_pct.toFixed(1)}%
+                    </span>
+                  ),
+                },
+                { header: "Status", render: (p) => <StatusBadge status={p.status} /> },
               ]}
             />
           </section>
-
-          {/* Coordinator Similarity Runs History & Reuse Overrides */}
-          {hasPermission("similarity:manage") && simRuns.length > 0 && (
-            <section className="space-y-3">
-              <h2 className="text-base font-semibold text-navy-900 dark:text-white">
-                Recent Similarity Check Runs ({simRuns.length})
-              </h2>
-              <DataTable
-                rows={simRuns.slice(0, 10)}
-                rowKey={(r) => r.run_id}
-                columns={[
-                  { header: "Kind", render: (r) => r.search_kind.replace(/_/g, " ") },
-                  { header: "Status", render: (r) => <StatusBadge status={r.status} /> },
-                  {
-                    header: "Top Match",
-                    render: (r) =>
-                      r.matches[0] ? (
-                        <div className="text-xs">
-                          <p className="font-medium">{r.matches[0].matched_title}</p>
-                          <p className="text-slate-500">
-                            {r.matches[0].similarity_pct.toFixed(2)}% {r.matches[0].flagged ? "· FLAGGED" : ""}
-                          </p>
-                        </div>
-                      ) : (
-                        "—"
-                      ),
-                  },
-                  {
-                    header: "Override",
-                    render: (r) =>
-                      r.matches[0]?.flagged ? (
-                        <div className="flex gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void recordOverride(r.matches[0].match_id, "allow_reuse")}
-                            className="btn-secondary px-2 py-1 text-xs"
-                          >
-                            Allow Reuse
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void recordOverride(r.matches[0].match_id, "reject_reuse")}
-                            className="btn-danger px-2 py-1 text-xs"
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-slate-400">—</span>
-                      ),
-                  },
-                ]}
-              />
-            </section>
-          )}
         </div>
       )}
     </PortalShell>

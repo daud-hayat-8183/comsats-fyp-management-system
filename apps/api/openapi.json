@@ -5232,6 +5232,920 @@
           }
         }
       }
+    },
+    "/api/v1/auth/student-registration/meta": {
+      "get": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Student Registration Meta",
+        "description": "Public metadata for the Supervisor-shared student registration link.",
+        "operationId": "student_registration_meta_api_v1_auth_student_registration_meta_get",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Student Registration Meta Api V1 Auth Student Registration Meta Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/student-registration/check": {
+      "post": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Check Student Self Registration",
+        "description": "Step 1 of Student Self-Registration: validate >= 19 credit hours before account creation.",
+        "operationId": "check_student_self_registration_api_v1_auth_student_registration_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentRegCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Check Student Self Registration Api V1 Auth Student Registration Check Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/student-registration/complete": {
+      "post": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Complete Student Self Registration",
+        "description": "Step 2 of Student Self-Registration: set password & store eligible student account.",
+        "operationId": "complete_student_self_registration_api_v1_auth_student_registration_complete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentRegCompleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Complete Student Self Registration Api V1 Auth Student Registration Complete Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/students": {
+      "get": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "List Enrolled Students",
+        "description": "Section 4: Enrolled eligible students with active completed accounts ONLY.",
+        "operationId": "list_enrolled_students_api_v1_students_get",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "group_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(grouped|unassigned)$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response List Enrolled Students Api V1 Students Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invitations": {
+      "post": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Send Staff Or Partner Invitation",
+        "description": "Section 2.2: Coordinator creates Faculty/Supervisor/Panel/Industry account with temp password & email dispatch.",
+        "operationId": "send_staff_or_partner_invitation_api_v1_invitations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStaffInvitationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Send Staff Or Partner Invitation Api V1 Invitations Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/proposals/overview": {
+      "get": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Proposals Workflow Overview",
+        "description": "Section 7.4: Structured IRS/Proposal view with Group ID, Members, Batch, Similarity %, Status.",
+        "operationId": "proposals_workflow_overview_api_v1_proposals_overview_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Proposals Workflow Overview Api V1 Proposals Overview Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/proposals/submit-irs": {
+      "post": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Submit Irs With Similarity Check",
+        "description": "Section 7.1-7.3: Student IRS submission with automated similarity check (70% threshold).",
+        "operationId": "submit_irs_with_similarity_check_api_v1_proposals_submit_irs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitIrsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Submit Irs With Similarity Check Api V1 Proposals Submit Irs Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/proposals/threshold": {
+      "patch": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Update Similarity Threshold",
+        "description": "Coordinator updates configurable similarity threshold via versioned rule activation.",
+        "operationId": "update_similarity_threshold_api_v1_proposals_threshold_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSimilarityThresholdRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Update Similarity Threshold Api V1 Proposals Threshold Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/panels/assignments": {
+      "get": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "List Panel Assignments",
+        "description": "Section 8: Stage-based panel assignments (role-scoped).",
+        "operationId": "list_panel_assignments_api_v1_panels_assignments_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List Panel Assignments Api V1 Panels Assignments Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/panels/assign": {
+      "post": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Assign Panel To Group Stage",
+        "description": "Section 8.2-8.3: Coordinator assigns a Panel to a Group for a specific evaluation stage.",
+        "operationId": "assign_panel_to_group_stage_api_v1_panels_assign_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignPanelStageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Assign Panel To Group Stage Api V1 Panels Assign Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rooms": {
+      "get": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "List Rooms And Gates",
+        "description": "Section 9: View-only room & gate list for all authenticated roles; CRUD restricted to Coordinator.",
+        "operationId": "list_rooms_and_gates_api_v1_rooms_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List Rooms And Gates Api V1 Rooms Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Create Room Gate",
+        "operationId": "create_room_gate_api_v1_rooms_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Room Gate Api V1 Rooms Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rooms/{room_id}": {
+      "patch": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Update Room Gate",
+        "operationId": "update_room_gate_api_v1_rooms__room_id__patch",
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Room Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoomUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Room Gate Api V1 Rooms  Room Id  Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Delete Room Gate",
+        "operationId": "delete_room_gate_api_v1_rooms__room_id__delete",
+        "parameters": [
+          {
+            "name": "room_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Room Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rubrics": {
+      "get": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "List Rubrics",
+        "description": "Section 10: Read-only rubrics with stages & criteria for all roles; CRUD for Coordinator.",
+        "operationId": "list_rubrics_api_v1_rubrics_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List Rubrics Api V1 Rubrics Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Create Rubric",
+        "description": "Section 10.1: Coordinator creates rubric, criteria, and stage binding.",
+        "operationId": "create_rubric_api_v1_rubrics_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertRubricRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Rubric Api V1 Rubrics Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rubrics/{rubric_id}": {
+      "put": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Update Rubric",
+        "description": "Section 10.1: Coordinator updates rubric (preserves version history if active).",
+        "operationId": "update_rubric_api_v1_rubrics__rubric_id__put",
+        "parameters": [
+          {
+            "name": "rubric_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rubric Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertRubricRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Rubric Api V1 Rubrics  Rubric Id  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Delete Or Archive Rubric",
+        "description": "Section 10.1: Delete draft rubric or archive unreferenced active rubric safely.",
+        "operationId": "delete_or_archive_rubric_api_v1_rubrics__rubric_id__delete",
+        "parameters": [
+          {
+            "name": "rubric_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rubric Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Or Archive Rubric Api V1 Rubrics  Rubric Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/schemes": {
+      "get": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "List Grading Schemes",
+        "description": "Section 11: Read-only grading schemes for all roles; CRUD for Coordinator.",
+        "operationId": "list_grading_schemes_api_v1_schemes_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List Grading Schemes Api V1 Schemes Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Create Grading Scheme",
+        "description": "Section 11.1: Coordinator creates a versioned Grading Scheme with components & batch link.",
+        "operationId": "create_grading_scheme_api_v1_schemes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertSchemeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Grading Scheme Api V1 Schemes Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/marksheet": {
+      "get": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Get Student Marksheet",
+        "description": "Section 13: Complete Student Marksheet & Released Evaluation Results (strictly role-scoped).",
+        "operationId": "get_student_marksheet_api_v1_marksheet_get",
+        "parameters": [
+          {
+            "name": "student_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Student Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Student Marksheet Api V1 Marksheet Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sidebar-counts": {
+      "get": {
+        "tags": [
+          "FYP Workflow Modules"
+        ],
+        "summary": "Get Sidebar Notification Counts",
+        "description": "Section 3.5: Live dynamic sidebar badge counters per module.",
+        "operationId": "get_sidebar_notification_counts_api_v1_sidebar_counts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Sidebar Notification Counts Api V1 Sidebar Counts Get"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5531,6 +6445,69 @@
           "source_reference"
         ],
         "title": "ArchiveProposalImportRequest"
+      },
+      "AssignPanelStageRequest": {
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Group Id"
+          },
+          "panel_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Panel Id"
+          },
+          "milestone_type_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Milestone Type Id"
+          },
+          "rubric_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rubric Id"
+          },
+          "room": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room"
+          },
+          "scheduled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group_id",
+          "panel_id",
+          "milestone_type_id"
+        ],
+        "title": "AssignPanelStageRequest"
       },
       "AssignSupervisorRequest": {
         "properties": {
@@ -6711,6 +7688,86 @@
         ],
         "title": "CreateResourceRequest"
       },
+      "CreateStaffInvitationRequest": {
+        "properties": {
+          "full_name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Full Name"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 5,
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+            "title": "Email"
+          },
+          "mobile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mobile"
+          },
+          "role_code": {
+            "type": "string",
+            "pattern": "^(supervisor|faculty_evaluator|industry_partner|industry_evaluator)$",
+            "title": "Role Code"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department",
+            "default": "Department of Management Sciences (DMS)"
+          },
+          "company_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Name"
+          },
+          "designation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Designation",
+            "default": "Industry Representative"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "full_name",
+          "email",
+          "role_code"
+        ],
+        "title": "CreateStaffInvitationRequest"
+      },
       "CreateStudentReviewRequest": {
         "properties": {
           "membership_id": {
@@ -7642,6 +8699,233 @@
         ],
         "title": "ReviewIdeaRequest"
       },
+      "RoomCreateRequest": {
+        "properties": {
+          "room_code": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 2,
+            "title": "Room Code"
+          },
+          "room_name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Room Name"
+          },
+          "building_location": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Building Location"
+          },
+          "gate_info": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Gate Info"
+          },
+          "availability_status": {
+            "type": "string",
+            "pattern": "^(available|occupied|maintenance)$",
+            "title": "Availability Status",
+            "default": "available"
+          },
+          "assigned_notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Notes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "room_code",
+          "room_name",
+          "building_location",
+          "gate_info"
+        ],
+        "title": "RoomCreateRequest"
+      },
+      "RoomUpdateRequest": {
+        "properties": {
+          "room_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room Name"
+          },
+          "building_location": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Building Location"
+          },
+          "gate_info": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate Info"
+          },
+          "availability_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(available|occupied|maintenance)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Availability Status"
+          },
+          "assigned_notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Notes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RoomUpdateRequest"
+      },
+      "RubricCriterionInput": {
+        "properties": {
+          "criterion_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Criterion Name"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 2,
+            "title": "Description",
+            "default": "Standard criterion evaluation guidelines"
+          },
+          "max_marks": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 200.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Max Marks"
+          },
+          "min_acceptance_marks": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Acceptance Marks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "criterion_name",
+          "max_marks"
+        ],
+        "title": "RubricCriterionInput"
+      },
+      "SchemeComponentInput": {
+        "properties": {
+          "milestone_type_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Milestone Type Id"
+          },
+          "component_name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Component Name"
+          },
+          "raw_max": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 500.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Raw Max"
+          },
+          "weight_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Weight Pct"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "milestone_type_id",
+          "component_name",
+          "raw_max",
+          "weight_pct"
+        ],
+        "title": "SchemeComponentInput"
+      },
       "SendIndustryMessageRequest": {
         "properties": {
           "representative_id": {
@@ -7757,6 +9041,98 @@
           "version"
         ],
         "title": "SimilarityRuleCreateRequest"
+      },
+      "StudentRegCheckRequest": {
+        "properties": {
+          "full_name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Full Name"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 5,
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+            "title": "Email"
+          },
+          "registration_no": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 3,
+            "title": "Registration No"
+          },
+          "completed_credit_hours": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Completed Credit Hours"
+          },
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Batch Id"
+          },
+          "supervisor_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supervisor Ref"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "full_name",
+          "email",
+          "registration_no",
+          "completed_credit_hours",
+          "batch_id"
+        ],
+        "title": "StudentRegCheckRequest"
+      },
+      "StudentRegCompleteRequest": {
+        "properties": {
+          "intake_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Intake Id"
+          },
+          "setup_token": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 16,
+            "title": "Setup Token"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 12,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "intake_id",
+          "setup_token",
+          "password"
+        ],
+        "title": "StudentRegCompleteRequest"
       },
       "StudentSelfSearchRequest": {
         "properties": {
@@ -7936,6 +9312,35 @@
           "scores"
         ],
         "title": "SubmitEvaluationSheetRequest"
+      },
+      "SubmitIrsRequest": {
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Group Id"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 250,
+            "minLength": 5,
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 20,
+            "title": "Summary"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "group_id",
+          "title",
+          "summary"
+        ],
+        "title": "SubmitIrsRequest"
       },
       "SubmitRevisionResponseRequest": {
         "properties": {
@@ -8167,6 +9572,198 @@
         "additionalProperties": false,
         "type": "object",
         "title": "UpdateSelfProfileRequest"
+      },
+      "UpdateSimilarityThresholdRequest": {
+        "properties": {
+          "threshold_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 99.0,
+                "minimum": 10.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Threshold Pct"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Reason",
+            "default": "Departmental similarity policy update"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "threshold_pct"
+        ],
+        "title": "UpdateSimilarityThresholdRequest"
+      },
+      "UpsertRubricRequest": {
+        "properties": {
+          "rubric_name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 3,
+            "title": "Rubric Name"
+          },
+          "milestone_type_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Milestone Type Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "is_credit_bearing": {
+            "type": "boolean",
+            "title": "Is Credit Bearing",
+            "default": false
+          },
+          "min_acceptance_total": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Acceptance Total"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/RubricCriterionInput"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Criteria"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rubric_name",
+          "milestone_type_id",
+          "criteria"
+        ],
+        "title": "UpsertRubricRequest"
+      },
+      "UpsertSchemeRequest": {
+        "properties": {
+          "scheme_name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 3,
+            "title": "Scheme Name"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "phase": {
+            "type": "string",
+            "pattern": "^(FYP1|FYP2)$",
+            "title": "Phase",
+            "default": "FYP1"
+          },
+          "evaluation_share_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Evaluation Share Pct",
+            "default": "60.00"
+          },
+          "supervisor_share_pct": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Supervisor Share Pct",
+            "default": "40.00"
+          },
+          "supervisor_raw_max": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Supervisor Raw Max",
+            "default": "40.00"
+          },
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/SchemeComponentInput"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Components"
+          },
+          "assign_batch_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assign Batch Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scheme_name",
+          "components"
+        ],
+        "title": "UpsertSchemeRequest"
       },
       "UpsertSupervisorMarkRequest": {
         "properties": {

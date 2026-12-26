@@ -234,6 +234,8 @@ class Notification(Base):
     )
     notification_type: Mapped[str] = mapped_column(String(50), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
+    module_key: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    action_url: Mapped[str | None] = mapped_column(String(250), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="unread")
     created_at: Mapped[CreatedAtCol]
     read_at: Mapped[TimestampNullable]

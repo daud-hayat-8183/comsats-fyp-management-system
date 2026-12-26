@@ -170,8 +170,8 @@ export function resolveRoleWorkspace(roles: string[] | undefined | null): RoleWo
   return "student";
 }
 
-export function getDefaultRouteForRoles(roles: string[] | undefined | null): string {
-  return resolveRoleWorkspace(roles) === "tech_admin" ? "/admin" : "/dashboard";
+export function getDefaultRouteForRoles(_roles: string[] | undefined | null): string {
+  return "/dashboard";
 }
 
 export function unwrapList<T>(res: T[] | { items?: T[] } | null | undefined): T[] {

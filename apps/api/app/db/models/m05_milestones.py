@@ -413,3 +413,28 @@ class JobFairParticipation(OptimisticConcurrencyMixin, Base):
     )
     confirmed_at: Mapped[TimestampNullable]
     absence_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class RoomGate(OptimisticConcurrencyMixin, Base):
+    """Coordinator-managed Room List and Gate Management directory (Section 9)."""
+
+    __tablename__ = "rooms_and_gates"
+    __table_args__ = (
+        CheckConstraint(
+            "availability_status IN ('available', 'occupied', 'maintenance')",
+            name="room_availability_valid",
+        ),
+        Index("uq_rooms_and_gates_code_ci", text("lower(btrim(room_code))"), unique=True),
+    )
+
+    room_id: Mapped[UUIDPk]
+    room_code: Mapped[str] = mapped_column(String(60), nullable=False, unique=True)
+    room_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    building_location: Mapped[str] = mapped_column(String(150), nullable=False)
+    gate_info: Mapped[str] = mapped_column(String(150), nullable=False)
+    availability_status: Mapped[str] = mapped_column(String(24), nullable=False, default="available")
+    assigned_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True
+    )
+    created_at: Mapped[CreatedAtCol]

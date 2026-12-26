@@ -29,6 +29,7 @@ from app.modules.ideas_proposals.router import router as ideas_proposals_router
 from app.modules.milestones_evaluations.router import router as milestones_evaluations_router
 from app.modules.progress_grading.router import router as progress_grading_router
 from app.modules.similarity_rag.router import router as similarity_rag_router
+from app.modules.workflow.router import router as workflow_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -127,6 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(documents_router, prefix=prefix)
     app.include_router(similarity_rag_router, prefix=prefix)
     app.include_router(feedback_reports_router, prefix=prefix)
+    app.include_router(workflow_router, prefix=prefix)
 
     return app
 

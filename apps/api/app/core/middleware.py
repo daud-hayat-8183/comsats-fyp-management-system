@@ -23,6 +23,8 @@ CSRF_EXEMPT_PATHS = frozenset(
         "/api/v1/auth/reset-password",
         "/api/v1/auth/verify-email",
         "/api/v1/auth/accept-invite",
+        "/api/v1/auth/student-registration/check",
+        "/api/v1/auth/student-registration/complete",
         "/api/v1/health",
         "/api/v1/ready",
     }

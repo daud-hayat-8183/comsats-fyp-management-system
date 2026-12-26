@@ -14,11 +14,8 @@ const DEMO_ACCOUNTS = [
   { label: "Supervisor (3 Groups)", email: "supervisor1@demo.comsats.local" },
   { label: "Student (Active Group)", email: "student1@demo.comsats.local" },
   { label: "Student (Unassigned)", email: "student6@demo.comsats.local" },
-  { label: "Panel Evaluator", email: "evaluator1@demo.comsats.local" },
+  { label: "Panel Member", email: "evaluator1@demo.comsats.local" },
   { label: "Industry Partner", email: "industry1@demo.comsats.local" },
-  { label: "Industry Evaluator", email: "industry.eval@demo.comsats.local" },
-  { label: "HoD / Committee", email: "hod@demo.comsats.local" },
-  { label: "Technical Admin", email: "admin@demo.comsats.local" },
 ];
 
 export default function LoginPage() {
@@ -176,10 +173,10 @@ export default function LoginPage() {
               Forgot password?
             </Link>
             <Link
-              href="/accept-invite"
+              href="/register-student"
               className="font-medium text-[#4F46E5] hover:text-[#4338CA] hover:underline dark:text-indigo-400"
             >
-              Accept invitation
+              Student Registration (≥19 Credits)
             </Link>
           </div>
         </div>

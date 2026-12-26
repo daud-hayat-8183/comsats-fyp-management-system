@@ -26,6 +26,7 @@ from app.db.models.m02_academic import (
     RegistrationWindow,
     Student,
     StudentCourseResult,
+    StudentSelfRegistration,
 )
 from app.db.models.m03_groups import (
     ChangeRequestApproval,
@@ -61,6 +62,7 @@ from app.db.models.m05_milestones import (
     MilestoneOverride,
     Panel,
     PanelMember,
+    RoomGate,
     StageDecision,
 )
 from app.db.models.m06_documents import (
@@ -153,6 +155,7 @@ __all__ = [
     "RegistrationWindow",
     "FypRegistration",
     "EligibilityCheck",
+    "StudentSelfRegistration",
     # M03 (7)
     "FypGroup",
     "GroupMember",
@@ -186,6 +189,7 @@ __all__ = [
     "EvaluatorException",
     "StageDecision",
     "JobFairParticipation",
+    "RoomGate",
     # M06 (11)
     "StoredFile",
     "DocumentRequirement",

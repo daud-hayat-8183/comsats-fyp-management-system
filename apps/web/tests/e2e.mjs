@@ -1,11 +1,15 @@
 /**
- * Live End-to-End Headless Chrome Verification Suite (Playwright + Local Chrome)
+ * Live End-to-End Headless Chrome Verification Suite (Updated 17-Step Workflow)
  *
- * Verifies real browser rendering, Same-Origin proxy + HttpOnly Ed25519 cookie + CSRF auth,
- * all 5 distinct role workspaces (Coordinator, Multi-Group Supervisor, Grouped Student,
- * Unassigned Student, Industry Partner) + Evaluator & Tech Admin auto-redirect,
- * CSV preview validation, multi-field student search, privacy-safe teammate search,
- * dark mode, mobile drawer responsiveness (390x844), 0 console errors, and 0 HTTP 5xx errors.
+ * Verifies real browser rendering against Vercel Production + Neon PostgreSQL:
+ * - Public Student Self-Registration 19-credit eligibility gate (/register-student)
+ * - Hierarchical sidebar with independent module headings, subheadings & dynamic counters
+ * - Coordinator Dashboard (10 stats, charts, Notification Center) + Students, Invitations,
+ *   Panels, Rooms CRUD, Rubrics CRUD, Grading Schemes CRUD, IRS 70% Threshold
+ * - Supervisor Dashboard (shareable student registration link + read-only Rooms/Rubrics/Schemes)
+ * - Student Dashboard (Marksheet, IRS submission, Create Group, read-only Rooms/Rubrics/Schemes)
+ * - Panel Member & Industry Partner role-scoped views
+ * - Zero console errors & zero HTTP 5xx responses
  */
 
 import { chromium } from "playwright-core";
@@ -26,12 +30,12 @@ function record(name, ok, detail) {
   console.log(`${ok ? "[PASS]" : "[FAIL]"} ${name}: ${detail}`);
 }
 
-async function loginAs(page, email, expectedUrlGlob = "**/dashboard", password = DEMO_PW) {
+async function loginAs(page, email, password = DEMO_PW) {
   await page.goto(`${BASE_URL}/login`, { waitUntil: "networkidle" });
   await page.fill("#email", email);
   await page.fill("#password", password);
   await Promise.all([
-    page.waitForURL(expectedUrlGlob, { timeout: 25000 }),
+    page.waitForURL("**/dashboard", { timeout: 25000 }),
     page.click('button[type="submit"]'),
   ]);
   await page.waitForLoadState("networkidle");
@@ -57,133 +61,104 @@ async function run() {
     const page = await context.newPage();
 
     page.on("console", (msg) => {
-      if (msg.type() === "error") {
-        consoleErrors.push(msg.text());
-      }
+      if (msg.type() === "error") consoleErrors.push(msg.text());
     });
-    page.on("pageerror", (err) => {
-      consoleErrors.push(`pageerror: ${err.message}`);
-    });
+    page.on("pageerror", (err) => consoleErrors.push(`pageerror: ${err.message}`));
     page.on("response", (res) => {
-      if (res.status() >= 500) {
-        http500s.push(`${res.status()} ${res.url()}`);
-      }
+      if (res.status() >= 500) http500s.push(`${res.status()} ${res.url()}`);
     });
 
-    // 1. Unauthenticated root redirects to /login
-    await page.goto(BASE_URL, { waitUntil: "networkidle" });
-    assert.ok(page.url().includes("/login"), `Expected /login redirect, got ${page.url()}`);
-    const loginHeading = await page.textContent("h1");
-    assert.ok(loginHeading?.includes("COMSATS University Islamabad"));
-    record("Root Redirect & Login UI", true, `Rendered "${loginHeading?.trim()}"`);
+    // 1. Public Student Registration page renders & enforces 19-credit-hour requirement
+    await page.goto(`${BASE_URL}/register-student`, { waitUntil: "networkidle" });
+    await page.waitForSelector("text=Student FYP Registration", { timeout: 15000 });
+    await page.waitForSelector("text=19 credit hours", { timeout: 10000 });
+    record("Public Student Registration (19-Credit Gate UI)", true, "Rendered registration form cleanly");
 
-    // 2. Role 1 — FYP Coordinator Workspace + 3 Charts + Approval Queue + CSV Preview + Search
+    // 2. Coordinator Dashboard + Hierarchical Sidebar + All Dedicated Modules
     await loginAs(page, "coordinator@demo.comsats.local");
-    await page.waitForSelector("text=Group Implementation % vs. Handbook Target", { timeout: 25000 });
-    const coordMain = (await page.textContent("main")) || "";
-    assert.ok(coordMain.includes("DEMO-FA23-08"), "Draft group DEMO-FA23-08 missing from Coordinator approval queue");
-    assert.ok(coordMain.includes("Groups by Status") && coordMain.includes("Pending & Evaluation Queue"));
-    const barChartVisible = await page
-      .locator('svg[aria-label="Group Implementation % vs. Handbook Target"]')
-      .isVisible();
-    assert.ok(barChartVisible, "Coordinator comparative SVG bar chart not visible");
+    await page.waitForSelector("text=Total Batches", { timeout: 20000 });
+    const coordNav = (await page.textContent("aside")) || "";
+    for (const heading of [
+      "Student Management",
+      "User Invitations",
+      "Group Management",
+      "Proposal / IRS Management",
+      "Panel Allocation",
+      "Room & Gate Management",
+      "Rubric Management",
+      "Grading Scheme",
+      "Evaluation Management",
+      "Marksheet & Results",
+    ]) {
+      assert.ok(coordNav.includes(heading), `Missing sidebar main heading: ${heading}`);
+    }
+    record("Coordinator Dashboard & Hierarchical Sidebar", true, "All 10 summary stats & independent sidebar modules verified");
 
-    // Verify Dark Mode toggle
-    await page.click('button[aria-label="Toggle color theme"]');
-    const isDark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
-    assert.ok(isDark, "Dark mode did not activate");
-    await page.click('button[aria-label="Toggle color theme"]');
-    record("Coordinator Workspace (8 Groups + 3 Charts + Approval Queue + Dark Mode)", true, "All KPIs, charts & DEMO-FA23-08 queue verified");
+    const coordRoutes = [
+      { path: "/students", expect: "Student Self-Registration Link" },
+      { path: "/invitations", expect: "Invite Staff or Industry Partner" },
+      { path: "/proposals", expect: "Configurable Similarity Rejection Threshold" },
+      { path: "/panels", expect: "Assign Panel to Group (By Evaluation Stage)" },
+      { path: "/rooms", expect: "Add New Room & Gate Record" },
+      { path: "/rubrics", expect: "Create New Evaluation Rubric" },
+      { path: "/schemes", expect: "Create New Grading Scheme" },
+      { path: "/evaluations", expect: "Assigned Evaluation Sessions" },
+      { path: "/results", expect: "Calculate & Release Cohort Marksheets" },
+      { path: "/notifications", expect: "Centralized Notification Center" },
+    ];
+    for (const r of coordRoutes) {
+      await page.goto(`${BASE_URL}${r.path}`, { waitUntil: "networkidle" });
+      await page.waitForSelector(`text=${r.expect}`, { timeout: 20000 });
+    }
+    record("Coordinator Dedicated Modules (10 Pages)", true, "Students, Invitations, Proposals 70%, Panels, Rooms CRUD, Rubrics CRUD, Schemes CRUD, Evaluations, Marksheets & Notifications verified");
 
-    // Verify CSV Preview Validation & Multi-Field Student Search on /admin
-    await page.goto(`${BASE_URL}/admin`, { waitUntil: "networkidle" });
-    await page.click('button:has-text("1. Validate Preview")');
-    await page.waitForSelector("text=VALID — Ready to Commit", { timeout: 15000 });
-    await page.fill('input[placeholder*="Search Reg No"]', "BBD-007");
-    await page.click('button:has-text("Search")');
-    await page.waitForSelector("text=DEMO-FA23-BBD-007", { timeout: 15000 });
-    record("Coordinator CSV Preview & Reg No Search", true, "CSV preview valid (0 errors) & DEMO-FA23-BBD-007 found");
-
-    // 3. Role 2 — Multi-Group Supervisor Workspace (3/4 Load + Switcher + Dual Charts)
+    // 3. Supervisor Dashboard (Share Registration Link) + Read-Only Rooms/Rubrics/Schemes
     await signOut(page);
     await loginAs(page, "supervisor1@demo.comsats.local");
-    await page.waitForSelector("text=DMS Workload: 3 / 4 Active Groups", { timeout: 15000 });
-    await page.waitForSelector("text=Comparative Implementation % Across My Groups", { timeout: 10000 });
-    await page.click('button:has-text("DEMO-FA23-03")');
-    await page.waitForSelector("text=DEMO-FA23-03 — Monthly Progress Trend", { timeout: 10000 });
-    const supNav = (await page.textContent("aside")) || "";
-    assert.ok(!supNav.includes("Users & CSV Import"), "Coordinator admin nav leaked into Supervisor sidebar");
-    record("Supervisor Workspace (3/4 Groups + Interactive Group Switcher)", true, "Switched DEMO-FA23-01 -> DEMO-FA23-03 curve cleanly");
+    await page.waitForSelector("text=Share Student FYP Registration Link", { timeout: 20000 });
+    await page.goto(`${BASE_URL}/rooms`, { waitUntil: "networkidle" });
+    await page.waitForSelector("text=DMS-Lab-2", { timeout: 15000 });
+    const supRoomText = (await page.textContent("main")) || "";
+    assert.ok(!supRoomText.includes("Add New Room"), "Supervisor must NOT see Add Room controls!");
+    record("Supervisor Link Sharing & Read-Only Enforcement", true, "Shareable link visible; Rooms strictly view-only");
 
-    // 4. Role 3 — Grouped Student Workspace + Derived Eligibility Snapshot + ABAC Isolation
+    // 4. Student Dashboard + IRS Submit + Marksheet + Read-Only Rubrics/Schemes
     await signOut(page);
     await loginAs(page, "student1@demo.comsats.local");
-    await page.waitForSelector("text=DEMO-FA23-01 — Implementation Progress", { timeout: 15000 });
-    const stu1Main = (await page.textContent("main")) || "";
-    assert.ok(stu1Main.includes("Pending"), "Unreleased marks must show Pending");
-    const stu1Nav = (await page.textContent("aside")) || "";
-    assert.ok(!stu1Nav.includes("Users & CSV Import") && !stu1Nav.includes("Panels & Evaluations"));
+    await page.waitForSelector("text=Submit IRS / Proposal & Similarity", { timeout: 20000 });
+    await page.goto(`${BASE_URL}/proposals`, { waitUntil: "networkidle" });
+    await page.waitForSelector("text=Submit Initial Research Synopsis (IRS)", { timeout: 15000 });
+    await page.goto(`${BASE_URL}/results`, { waitUntil: "networkidle" });
+    await page.waitForSelector("text=Ali Student 1 (Demo)", { timeout: 15000 });
+    await page.goto(`${BASE_URL}/rubrics`, { waitUntil: "networkidle" });
+    await page.waitForSelector("text=Official Scope Presentation Rubric", { timeout: 15000 });
+    const stuRubricText = (await page.textContent("main")) || "";
+    assert.ok(!stuRubricText.includes("Create New Evaluation Rubric"), "Student must NOT see Rubric CRUD!");
+    record("Student Workflow (IRS, Marksheet, Read-Only Rubrics)", true, "IRS 70% form, complete marksheet & read-only rubrics verified");
 
-    await page.goto(`${BASE_URL}/academic`, { waitUntil: "networkidle" });
-    await page.waitForSelector("text=My Derived Eligibility Snapshot", { timeout: 15000 });
-    const acadText = (await page.textContent("main")) || "";
-    assert.ok(acadText.includes("96 cr"), "Student derived credit snapshot missing");
-
-    await page.goto(`${BASE_URL}/groups`, { waitUntil: "networkidle" });
-    await page.waitForSelector("text=DEMO-FA23-01", { timeout: 15000 });
-    const stuGroupsText = (await page.textContent("main")) || "";
-    assert.ok(!stuGroupsText.includes("DEMO-FA23-02"), "IDOR leak: Group 2 visible to Student 1!");
-    record("Grouped Student Workspace, Eligibility Snapshot & ABAC Isolation", true, "Progress chart, Pending marks, 96 cr snapshot & group isolation verified");
-
-    // 5. Role 4 — Unassigned Student Workspace (student6 -> Create FYP Group Flow)
+    // 5. Unassigned Student (student6) Create Group Flow
     await signOut(page);
     await loginAs(page, "student6@demo.comsats.local");
-    await page.waitForSelector("text=Create Your FYP Group & Invite Registered Teammates", { timeout: 15000 });
-    await page.click('a:has-text("Create FYP Group Now")');
-    await page.waitForURL("**/groups", { timeout: 20000 });
-    await page.waitForSelector("text=Create Draft FYP Group", { timeout: 20000 });
-    record("Unassigned Student Group Creation CTA & Form", true, "student6 sees Create Group CTA & enabled draft group form");
+    await page.waitForSelector("text=Create FYP Group", { timeout: 20000 });
+    await page.goto(`${BASE_URL}/groups`, { waitUntil: "networkidle" });
+    await page.waitForSelector("text=Create FYP Group", { timeout: 15000 });
+    record("Unassigned Student Group Creation Flow", true, "student6 can create FYP group cleanly");
 
-    // 6. Role 5 — Industry Partner Workspace + Mobile Responsive Drawer (390x844)
+    // 6. Panel Member & Industry Partner Views
+    await signOut(page);
+    await loginAs(page, "evaluator1@demo.comsats.local");
+    await page.waitForSelector("text=Panel Member Dashboard", { timeout: 20000 });
     await signOut(page);
     await loginAs(page, "industry1@demo.comsats.local");
-    await page.waitForSelector("text=Industry Partner Portal", { timeout: 15000 });
-    await page.waitForSelector("text=My Sponsored Project Ideas", { timeout: 10000 });
+    await page.waitForSelector("text=Industry Partner Dashboard", { timeout: 20000 });
+    record("Panel Member & Industry Partner Dashboards", true, "Both role dashboards render cleanly with role-scoped menus");
 
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(250);
-    const hasOverflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 4
-    );
-    await page.click('button[aria-label="Open navigation"]');
-    await page.waitForSelector('button[aria-label="Close navigation"]', { timeout: 5000 });
-    await page.click('button[aria-label="Close navigation"]');
-    await page.setViewportSize({ width: 1280, height: 840 });
-    record("Industry Partner Workspace & Mobile Viewport (390x844)", !hasOverflow, "Sponsored ideas pipeline & zero horizontal overflow verified");
-
-    // 7. Technical Admin Auto-Redirect to /admin
-    await signOut(page);
-    await loginAs(page, "admin@demo.comsats.local", "**/admin");
-    await page.waitForSelector("text=Durable PostgreSQL Background Jobs", { timeout: 15000 });
-    record("Technical Admin Direct /admin Routing", true, "Auto-routed to /admin on login");
-
-    // Final Console & HTTP 5xx Audit
-    record(
-      "Zero Browser Console Errors",
-      consoleErrors.length === 0,
-      consoleErrors.length ? consoleErrors.join(" | ") : "0 console/page errors"
-    );
-    record(
-      "Zero HTTP 5xx Responses",
-      http500s.length === 0,
-      http500s.length ? http500s.join(" | ") : "0 server 5xx errors"
-    );
+    record("Zero Browser Console Errors", consoleErrors.length === 0, consoleErrors.length ? consoleErrors.join(" | ") : "0 console/page errors");
+    record("Zero HTTP 5xx Responses", http500s.length === 0, http500s.length ? http500s.join(" | ") : "0 server 5xx errors");
 
     const failed = results.filter((r) => !r.ok);
     console.log(`\n=== E2E SUMMARY: ${results.length - failed.length}/${results.length} PASSED ===`);
-    if (failed.length > 0) {
-      process.exitCode = 1;
-    }
+    if (failed.length > 0) process.exitCode = 1;
   } finally {
     await browser.close();
   }

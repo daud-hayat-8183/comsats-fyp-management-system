@@ -1,51 +1,48 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Download } from "lucide-react";
-import { ApiError, apiRequest, unwrapList } from "@/lib/api";
+import { Award, CheckCircle2 } from "lucide-react";
+import { ApiError, apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { PortalShell } from "@/components/layout/PortalShell";
 import {
   AlertBanner,
-  DataTable,
+  EmptyState,
   LoadingState,
   PageHeader,
   StatusBadge,
 } from "@/components/ui/Primitives";
 
-interface StudentResultRow {
-  result_id: string;
-  student_name?: string;
-  registration_no?: string;
-  phase?: string;
-  evaluation_score: number | null;
-  supervisor_score: number | null;
-  final_score: number | null;
-  letter_grade: string | null;
-  is_pass: boolean | null;
-}
-
-interface FeedbackRow {
-  feedback_id: string;
-  group_code: string;
-  version_no: number;
+interface MarksheetStage {
+  stage_title: string;
+  phase: string;
+  rubric_name: string;
+  marks_obtained: number;
+  max_marks: number;
+  criteria: Array<{ criterion_name: string; max_marks: number; marks_awarded: number }>;
+  feedback: string[];
   status: string;
-  hold: boolean;
-  released_at: string | null;
-  word_file_id: string | null;
-  pdf_file_id: string | null;
 }
 
-interface OutboxRow {
-  delivery_id: string;
-  subject: string;
-  delivery_status: string;
-  attempt_no: number;
-  sent_at: string | null;
-  error_summary: string | null;
+interface MarksheetItem {
+  student_id: string;
+  student_name: string;
+  registration_no: string;
+  batch_code: string;
+  group_code: string;
+  project_title: string;
+  is_released: boolean;
+  evaluation_stages: MarksheetStage[];
+  supervisor_marks: number | null;
+  supervisor_max: number;
+  evaluation_weighted_marks: number | null;
+  supervisor_weighted_marks: number | null;
+  total_marks: number | null;
+  letter_grade: string;
+  final_result: string;
 }
 
-interface BatchPhaseMeta {
+interface PublishMeta {
   batches: Array<{ batch_id: string; batch_code: string }>;
   schemes: Array<{
     scheme_name: string;
@@ -55,15 +52,12 @@ interface BatchPhaseMeta {
 
 export default function ResultsPage() {
   const { user, hasPermission } = useAuth();
-  const [results, setResults] = useState<StudentResultRow[]>([]);
-  const [feedback, setFeedback] = useState<FeedbackRow[]>([]);
-  const [outbox, setOutbox] = useState<OutboxRow[]>([]);
-  const [meta, setMeta] = useState<BatchPhaseMeta>({ batches: [], schemes: [] });
+  const canPublish = hasPermission("results:publish");
 
+  const [marksheets, setMarksheets] = useState<MarksheetItem[]>([]);
+  const [meta, setMeta] = useState<PublishMeta>({ batches: [], schemes: [] });
   const [pubBatchId, setPubBatchId] = useState("");
   const [pubPhaseId, setPubPhaseId] = useState("");
-  const [releaseNow, setReleaseNow] = useState(false);
-
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -72,47 +66,37 @@ export default function ResultsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [r, f, o, ov] = await Promise.all([
-        apiRequest<{ items: StudentResultRow[] } | StudentResultRow[]>("/api/v1/results")
-          .then(unwrapList)
-          .catch(() => []),
-        apiRequest<{ items: FeedbackRow[] } | FeedbackRow[]>("/api/v1/feedback")
-          .then(unwrapList)
-          .catch(() => []),
-        hasPermission("feedback:manage")
-          ? apiRequest<{ items: OutboxRow[] } | OutboxRow[]>("/api/v1/feedback/outbox")
-              .then(unwrapList)
-              .catch(() => [])
-          : Promise.resolve([]),
-        hasPermission("results:publish")
-          ? apiRequest<BatchPhaseMeta>("/api/v1/academic/overview").catch(() => ({ batches: [], schemes: [] }))
+      const [msRes, ovRes] = await Promise.all([
+        apiRequest<{ items: MarksheetItem[] }>("/api/v1/marksheet"),
+        canPublish
+          ? apiRequest<PublishMeta>("/api/v1/academic/overview").catch(() => ({
+              batches: [],
+              schemes: [],
+            }))
           : Promise.resolve({ batches: [], schemes: [] }),
       ]);
-      setResults(r);
-      setFeedback(f);
-      setOutbox(o);
-      setMeta(ov);
-      if (ov.batches?.length && !pubBatchId) setPubBatchId(ov.batches[0].batch_id);
-      const allPhases = (ov.schemes || []).flatMap((s) => s.phases || []);
-      if (allPhases.length && !pubPhaseId) setPubPhaseId(allPhases[0].scheme_phase_id);
+      setMarksheets(msRes.items || []);
+      setMeta(ovRes);
+      if (ovRes.batches?.length && !pubBatchId) setPubBatchId(ovRes.batches[0].batch_id);
+      const phases = (ovRes.schemes || []).flatMap((s) => s.phases || []);
+      if (phases.length && !pubPhaseId) setPubPhaseId(phases[0].scheme_phase_id);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to load results and feedback.");
+      setError(err instanceof ApiError ? err.message : "Failed to load marksheet.");
     } finally {
       setLoading(false);
     }
-  }, [hasPermission, pubBatchId, pubPhaseId]);
+  }, [canPublish, pubBatchId, pubPhaseId]);
 
   useEffect(() => {
-    if (!user) return;
-    void load();
+    if (user) void load();
   }, [user, load]);
 
-  const publishResults = async (e: React.FormEvent) => {
+  const releaseResults = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pubBatchId || !pubPhaseId) return;
     setError(null);
     try {
-      const res = await apiRequest<{ publication_id: string; students_calculated: number; status: string }>(
+      const res = await apiRequest<{ students_calculated: number; status: string }>(
         "/api/v1/results/publications",
         {
           method: "POST",
@@ -120,215 +104,207 @@ export default function ResultsPage() {
             batch_id: pubBatchId,
             scheme_phase_id: pubPhaseId,
             close_missing_as_zero: true,
-            release_immediately: releaseNow,
+            release_immediately: true,
           },
         }
       );
       setNotice(
-        `Cohort result publication ${res.publication_id.slice(0, 8)} created (${res.status}; ${res.students_calculated} student snapshot(s)).`
+        `Official marksheets calculated and released for ${res.students_calculated} student(s) (${res.status}).`
       );
       await load();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Result publication blocked.");
-    }
-  };
-
-  const downloadFile = async (fileId: string) => {
-    try {
-      const res = await apiRequest<{ download_url: string }>(
-        `/api/v1/files/${fileId}/download-link`,
-        { method: "POST" }
-      );
-      window.open(res.download_url, "_blank", "noopener,noreferrer");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Download failed.");
-    }
-  };
-
-  const approveReleaseFeedback = async (fid: string) => {
-    setError(null);
-    try {
-      await apiRequest(`/api/v1/feedback/${fid}`, {
-        method: "PATCH",
-        body: { hold: false, approve: true, release: true },
-      });
-      setNotice("Stage feedback approved and released to group.");
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not release feedback.");
+      setError(err instanceof ApiError ? err.message : "Result release blocked.");
     }
   };
 
   const flatPhases = meta.schemes.flatMap((s) =>
     s.phases.map((p) => ({
       id: p.scheme_phase_id,
-      label: `${s.scheme_name} — ${p.phase}${p.has_unconfirmed_raw_max ? " [TBC BLOCKED]" : ""}`,
+      label: `${s.scheme_name} — ${p.phase}`,
     }))
   );
 
   return (
     <PortalShell>
       <PageHeader
-        title="Results, Anonymized Feedback & Institutional Exports"
-        subtitle="Controlled grade publication (blocking unapproved TBC grading schemes), anonymized DOCX/PDF stage feedback, email outbox, and formula-safe CSV/PDF exports."
+        title="Student Marksheet & Evaluation Results"
+        subtitle="Complete rubric-based marksheet showing stage scores, criterion breakdown, supervisor marks, weighted totals, and official final grade."
       />
 
       {error && <AlertBanner tone="error" message={error} onDismiss={() => setError(null)} />}
       {notice && <AlertBanner tone="success" message={notice} onDismiss={() => setNotice(null)} />}
 
+      {/* Coordinator Official Result Release Control */}
+      {canPublish && meta.batches.length > 0 && flatPhases.length > 0 && (
+        <section className="portal-card mb-6 p-6">
+          <div className="mb-3 flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-[#4F46E5]" />
+            <h2 className="text-[15px] font-semibold text-[#172033] dark:text-white">
+              Calculate &amp; Release Cohort Marksheets
+            </h2>
+          </div>
+          <form onSubmit={releaseResults} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="form-label">Batch</label>
+              <select
+                className="form-input"
+                value={pubBatchId}
+                onChange={(e) => setPubBatchId(e.target.value)}
+              >
+                {meta.batches.map((b) => (
+                  <option key={b.batch_id} value={b.batch_id}>
+                    {b.batch_code}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="form-label">Grading Scheme Phase</label>
+              <select
+                className="form-input"
+                value={pubPhaseId}
+                onChange={(e) => setPubPhaseId(e.target.value)}
+              >
+                {flatPhases.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-end">
+              <button type="submit" className="btn-primary w-full">
+                Calculate &amp; Release Marks
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
       {loading ? (
         <LoadingState />
+      ) : marksheets.length === 0 ? (
+        <EmptyState
+          title="No marksheet records available yet"
+          description="Your evaluation results and complete marksheet will appear here once evaluations are submitted and released."
+        />
       ) : (
-        <div className="space-y-8">
-          {/* Controlled Cohort Result Publication (Coordinator / HoD) */}
-          {hasPermission("results:publish") && meta.batches.length > 0 && flatPhases.length > 0 && (
-            <section className="portal-card p-5">
-              <h2 className="text-sm font-semibold text-navy-900 dark:text-white">
-                Calculate &amp; Publish Cohort Results (Deterministic numeric(12,6) Engine)
-              </h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Schemes with unconfirmed raw maxima ([TBC BLOCKED]) are rejected by PostgreSQL triggers to prevent unapproved grading formulas.
-              </p>
-              <form onSubmit={publishResults} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="space-y-6">
+          {marksheets.map((m) => (
+            <section key={m.student_id} className="portal-card p-6">
+              {/* Student Marksheet Header */}
+              <div className="flex flex-col justify-between gap-3 border-b border-[#E8ECF3] pb-4 sm:flex-row sm:items-center dark:border-slate-800">
                 <div>
-                  <label className="form-label">Batch</label>
-                  <select className="form-input" value={pubBatchId} onChange={(e) => setPubBatchId(e.target.value)}>
-                    {meta.batches.map((b) => (
-                      <option key={b.batch_id} value={b.batch_id}>{b.batch_code}</option>
-                    ))}
-                  </select>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Award className="h-4 w-4 text-[#4F46E5]" />
+                    <h2 className="text-[16px] font-semibold text-[#172033] dark:text-white">
+                      {m.student_name}
+                    </h2>
+                    <span className="rounded-full bg-[#EDE9FE] px-2.5 py-0.5 text-xs font-semibold text-[#4F46E5] dark:bg-indigo-950 dark:text-indigo-300">
+                      {m.registration_no}
+                    </span>
+                    <StatusBadge
+                      status={m.is_released ? "released" : "pending"}
+                      label={m.final_result}
+                    />
+                  </div>
+                  <p className="mt-1 text-xs text-[#718096]">
+                    Batch: <strong>{m.batch_code}</strong> · Group: <strong>{m.group_code}</strong> ·
+                    Project: <strong>{m.project_title}</strong>
+                  </p>
                 </div>
-                <div className="sm:col-span-2">
-                  <label className="form-label">Grading Scheme &amp; Phase</label>
-                  <select className="form-input" value={pubPhaseId} onChange={(e) => setPubPhaseId(e.target.value)}>
-                    {flatPhases.map((p) => (
-                      <option key={p.id} value={p.id}>{p.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex items-center gap-2 sm:col-span-2">
-                  <input
-                    id="releaseNow"
-                    type="checkbox"
-                    checked={releaseNow}
-                    onChange={(e) => setReleaseNow(e.target.checked)}
-                  />
-                  <label htmlFor="releaseNow" className="text-xs text-slate-700 dark:text-slate-300">
-                    Release results immediately to authorized students
-                  </label>
-                </div>
-                <div className="flex justify-end">
-                  <button type="submit" className="btn-primary">
-                    Calculate &amp; Publish
-                  </button>
-                </div>
-              </form>
-            </section>
-          )}
 
-          {hasPermission("reports:export") && (
-            <section className="portal-card p-5">
-              <h2 className="text-sm font-semibold text-navy-900 dark:text-white">
-                Authorized Institutional Report Exports (OWASP CSV Formula-Safe &amp; PDF)
-              </h2>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {[
-                  { type: "groups", label: "Groups Summary (CSV)", fmt: "csv" },
-                  { type: "groups", label: "Groups Summary (PDF)", fmt: "pdf" },
-                  { type: "supervisor_workload", label: "Supervisor Workload (CSV)", fmt: "csv" },
-                  { type: "similarity", label: "Similarity Checks (CSV)", fmt: "csv" },
-                  { type: "mail_merge", label: "Feedback Mail Merge (CSV)", fmt: "csv" },
-                  { type: "results", label: "Published Results (CSV)", fmt: "csv" },
-                ].map((exp) => (
-                  <a
-                    key={`${exp.type}-${exp.fmt}`}
-                    href={`/api/v1/reports/export?report_type=${exp.type}&export_format=${exp.fmt}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-secondary text-xs"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    {exp.label}
-                  </a>
-                ))}
+                <div className="flex shrink-0 gap-3 text-right">
+                  <div className="rounded-xl bg-[#F5F7FB] px-3.5 py-2 dark:bg-slate-800">
+                    <p className="text-[10.5px] text-[#718096]">Total Weighted</p>
+                    <p className="text-base font-bold text-[#172033] dark:text-white">
+                      {m.total_marks !== null ? `${m.total_marks.toFixed(2)}%` : "Pending"}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#EDE9FE]/70 px-3.5 py-2 dark:bg-indigo-950/60">
+                    <p className="text-[10.5px] text-[#4F46E5] dark:text-indigo-300">Grade</p>
+                    <p className="text-base font-bold text-[#4F46E5] dark:text-indigo-300">
+                      {m.letter_grade}
+                    </p>
+                  </div>
+                </div>
               </div>
-            </section>
-          )}
 
-          <section className="space-y-3">
-            <h2 className="text-base font-semibold text-navy-900 dark:text-white">
-              Released Student Results ({results.length})
-            </h2>
-            <DataTable
-              rows={results}
-              rowKey={(r) => r.result_id}
-              emptyTitle="No published results yet"
-              emptyDescription="Grades remain hidden until an approved grading scheme is closed and released by the FYP Coordinator / HoD."
-              columns={[
-                { header: "Student", render: (r) => r.student_name || r.registration_no || "Self" },
-                { header: "Eval (60%)", render: (r) => r.evaluation_score ?? "—" },
-                { header: "Supervisor (40%)", render: (r) => r.supervisor_score ?? "—" },
-                { header: "Final Score", render: (r) => <span className="font-semibold">{r.final_score ?? "—"}</span> },
-                { header: "Grade", render: (r) => <StatusBadge status={r.is_pass ? "pass" : "draft"} label={r.letter_grade || "Pending"} /> },
-              ]}
-            />
-          </section>
+              {/* Evaluation Stage Breakdown */}
+              <div className="mt-4 space-y-4">
+                {m.evaluation_stages.length === 0 ? (
+                  <p className="text-xs text-[#718096]">
+                    No panel evaluation scores recorded for this group yet.
+                  </p>
+                ) : (
+                  m.evaluation_stages.map((st, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-xl border border-[#E8ECF3] bg-[#F5F7FB]/50 p-4 dark:border-slate-800 dark:bg-slate-900/50"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-[#172033] dark:text-white">
+                          {st.phase} · {st.stage_title}{" "}
+                          <span className="font-normal text-[#718096]">({st.rubric_name})</span>
+                        </p>
+                        <span className="text-xs font-bold text-[#4F46E5] dark:text-indigo-300">
+                          {st.marks_obtained} / {st.max_marks}
+                        </span>
+                      </div>
 
-          <section className="space-y-3">
-            <h2 className="text-base font-semibold text-navy-900 dark:text-white">
-              Anonymized Stage Feedback ({feedback.length})
-            </h2>
-            <DataTable
-              rows={feedback}
-              rowKey={(f) => f.feedback_id}
-              columns={[
-                { header: "Group", render: (f) => <span className="font-medium">{f.group_code}</span> },
-                { header: "Version", render: (f) => `v${f.version_no}` },
-                { header: "Hold", render: (f) => (f.hold ? <StatusBadge status="pending" label="Held" /> : "Clear") },
-                { header: "Status", render: (f) => <StatusBadge status={f.status} /> },
-                {
-                  header: "Artifacts / Action",
-                  render: (f) => (
-                    <div className="flex flex-wrap gap-2">
-                      {f.pdf_file_id && (
-                        <button type="button" onClick={() => void downloadFile(f.pdf_file_id!)} className="btn-secondary px-2 py-1 text-xs">
-                          PDF
-                        </button>
-                      )}
-                      {f.word_file_id && (
-                        <button type="button" onClick={() => void downloadFile(f.word_file_id!)} className="btn-secondary px-2 py-1 text-xs">
-                          DOCX
-                        </button>
-                      )}
-                      {hasPermission("feedback:manage") && !f.released_at && (
-                        <button type="button" onClick={() => void approveReleaseFeedback(f.feedback_id)} className="btn-primary px-2 py-1 text-xs">
-                          Approve &amp; Release
-                        </button>
+                      <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {st.criteria.map((c, cIdx) => (
+                          <div
+                            key={cIdx}
+                            className="flex items-center justify-between rounded-lg bg-white px-3 py-1.5 text-xs dark:bg-slate-800"
+                          >
+                            <span className="truncate pr-2 text-[#475569] dark:text-slate-300">
+                              {c.criterion_name}
+                            </span>
+                            <span className="shrink-0 font-semibold text-[#172033] dark:text-white">
+                              {c.marks_awarded} / {c.max_marks}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {st.feedback.length > 0 && (
+                        <p className="mt-2.5 text-xs text-[#475569] dark:text-slate-300">
+                          <strong>Evaluation Feedback:</strong> {st.feedback.join(" · ")}
+                        </p>
                       )}
                     </div>
-                  ),
-                },
-              ]}
-            />
-          </section>
+                  ))
+                )}
 
-          {outbox.length > 0 && (
-            <section className="space-y-3">
-              <h2 className="text-base font-semibold text-navy-900 dark:text-white">
-                Email Delivery Outbox ({outbox.length})
-              </h2>
-              <DataTable
-                rows={outbox}
-                rowKey={(o) => o.delivery_id}
-                columns={[
-                  { header: "Subject", render: (o) => o.subject },
-                  { header: "Attempt", render: (o) => `#${o.attempt_no}` },
-                  { header: "Status", render: (o) => <StatusBadge status={o.delivery_status} /> },
-                  { header: "Detail", render: (o) => o.error_summary || (o.sent_at ? new Date(o.sent_at).toLocaleString() : "Queued") },
-                ]}
-              />
+                {/* Scheme Summary Row */}
+                <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+                  <div className="rounded-xl border border-[#E8ECF3] p-3 dark:border-slate-800">
+                    <span className="text-[#718096]">Panel Evaluation Weighted (60%)</span>
+                    <p className="mt-1 font-semibold text-[#172033] dark:text-white">
+                      {m.evaluation_weighted_marks !== null
+                        ? `${m.evaluation_weighted_marks.toFixed(2)}`
+                        : "Pending"}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#E8ECF3] p-3 dark:border-slate-800">
+                    <span className="text-[#718096]">Supervisor Marks (/{m.supervisor_max})</span>
+                    <p className="mt-1 font-semibold text-[#172033] dark:text-white">
+                      {m.supervisor_marks !== null
+                        ? `${m.supervisor_marks} / ${m.supervisor_max}`
+                        : "Pending"}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#E8ECF3] p-3 dark:border-slate-800">
+                    <span className="text-[#718096]">Final Status</span>
+                    <p className="mt-1 font-semibold text-[#4F46E5] dark:text-indigo-300">
+                      {m.final_result}
+                    </p>
+                  </div>
+                </div>
+              </div>
             </section>
-          )}
+          ))}
         </div>
       )}
     </PortalShell>
